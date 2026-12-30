@@ -191,7 +191,7 @@ const checkPassword = (password, stored) => {
 };
 
 // السيرفرات المسموح بها، بالترتيب اللي زيزو طلبه.
-const SERVERS = [
+const DEFAULT_SERVERS = [
   'Electus',
   'Golden',
   'DreamWorld',
@@ -201,6 +201,43 @@ const SERVERS = [
   'Job Sro',
   'Pluto',
 ];
+
+// لستة السيرفرات بقت في الإعدادات، والوسيط المسؤول بيضيف ويشيل منها من جوه التطبيق.
+// لو مفيش حاجة محفوظة، بنستخدم اللستة الافتراضية.
+const readServers = async () => {
+  const raw = await getSetting('servers', '');
+  const fallback = () => DEFAULT_SERVERS.map((name) => ({ name, hidden: false }));
+  if (!raw) return fallback();
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback();
+    const list = parsed
+      .map((item) => (typeof item === 'string'
+        ? { name: String(item).trim(), hidden: false }
+        : { name: String(item && item.name ? item.name : '').trim(), hidden: !!(item && item.hidden) }))
+      .filter((item) => item.name);
+    return list.length ? list : fallback();
+  } catch {
+    return fallback();
+  }
+};
+
+const writeServers = (list) => setSetting('servers', JSON.stringify(list.map((s) => ({ name: s.name, hidden: !!s.hidden }))));
+
+const visibleServers = async () => (await readServers()).filter((s) => !s.hidden).map((s) => s.name);
+
+const cleanServerName = (value) => String(value == null ? '' : value).trim().replace(/\s+/g, ' ').slice(0, 40);
+
+const adminServers = async () => {
+  const list = await readServers();
+  const rows = await prep('SELECT lower(server) AS key, COUNT(*) AS n FROM offers GROUP BY lower(server)').all();
+  const counts = new Map(rows.map((r) => [String(r.key), Number(r.n)]));
+  return list.map((item) => ({
+    name: item.name,
+    hidden: !!item.hidden,
+    ads: counts.get(item.name.toLowerCase()) || 0,
+  }));
+};
 
 const STATUS = ['requested', 'silk', 'paid', 'done', 'canceled'];
 const nextStatus = { requested: 'silk', silk: 'paid', paid: 'done' };
@@ -766,7 +803,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/servers' && method === 'GET') {
-    return json(res, 200, { servers: SERVERS });
+    return json(res, 200, { servers: await visibleServers() });
   }
 
   if (pathname === '/api/offers' && method === 'GET') {
@@ -804,7 +841,8 @@ async function handleApi(req, res, pathname) {
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
     if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
-    if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
+    const openServers = await visibleServers();
+    if (openServers.length && !openServers.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
     if (!Number.isFinite(amount) || amount < 1000 || amount % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
@@ -870,7 +908,8 @@ async function handleApi(req, res, pathname) {
       .filter((m) => PAY_METHODS.includes(m));
     if (!payments.length) return json(res, 400, { error: 'اختار طريقة دفع واحدة على الأقل.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
-    if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
+    const openServers = await visibleServers();
+    if (openServers.length && !openServers.includes(server) && server !== row.server) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
     if (!Number.isFinite(amount) || amount < 1000 || amount % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
@@ -1161,6 +1200,82 @@ async function handleApi(req, res, pathname) {
       }
     }
     return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/servers' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    return json(res, 200, { servers: await adminServers() });
+  }
+
+  if (pathname === '/api/admin/servers' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const name = cleanServerName(body.name);
+    if (!name) return json(res, 400, { error: 'اكتب اسم السيرفر.' });
+    const list = await readServers();
+    if (list.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
+      return json(res, 400, { error: 'السيرفر ده موجود في اللستة بالفعل.' });
+    }
+    list.push({ name, hidden: false });
+    await writeServers(list);
+    return json(res, 200, { servers: await adminServers(), name });
+  }
+
+  if (pathname === '/api/admin/servers/rename' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const from = cleanServerName(body.from);
+    const to = cleanServerName(body.to);
+    if (!from || !to) return json(res, 400, { error: 'اكتب الاسم الجديد للسيرفر.' });
+    const list = await readServers();
+    const index = list.findIndex((item) => item.name.toLowerCase() === from.toLowerCase());
+    if (index < 0) return json(res, 404, { error: 'السيرفر مش موجود في اللستة.' });
+    if (list.some((item, i) => i !== index && item.name.toLowerCase() === to.toLowerCase())) {
+      return json(res, 400, { error: 'فيه سيرفر تاني في اللستة بنفس الاسم.' });
+    }
+    if (list[index].name === to) return json(res, 200, { servers: await adminServers(), movedOffers: 0, movedOrders: 0 });
+    list[index].name = to;
+    await writeServers(list);
+    const offers = await prep('UPDATE offers SET server = ? WHERE lower(server) = lower(?)').run(to, from);
+    const orders = await prep('UPDATE orders SET server = ? WHERE lower(server) = lower(?)').run(to, from);
+    return json(res, 200, {
+      servers: await adminServers(),
+      movedOffers: Number((offers && offers.rowCount) || 0),
+      movedOrders: Number((orders && orders.rowCount) || 0),
+    });
+  }
+
+  if (pathname === '/api/admin/servers/hide' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const name = cleanServerName(body.name);
+    const list = await readServers();
+    const found = list.find((item) => item.name.toLowerCase() === name.toLowerCase());
+    if (!found) return json(res, 404, { error: 'السيرفر مش موجود في اللستة.' });
+    found.hidden = !!body.hidden;
+    await writeServers(list);
+    return json(res, 200, { servers: await adminServers() });
+  }
+
+  if (pathname === '/api/admin/servers/remove' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const name = cleanServerName(body.name);
+    const list = await readServers();
+    const index = list.findIndex((item) => item.name.toLowerCase() === name.toLowerCase());
+    if (index < 0) return json(res, 404, { error: 'السيرفر مش موجود في اللستة.' });
+    const used = Number((await prep('SELECT COUNT(*) AS n FROM offers WHERE lower(server) = lower(?)').get(name)).n);
+    if (used > 0) {
+      return json(res, 400, { error: `فيه ${used} إعلان على السيرفر ده. اخفيه بدل ما تمسحه، عشان الإعلانات القديمة تفضل شغالة.` });
+    }
+    list.splice(index, 1);
+    await writeServers(list);
+    return json(res, 200, { servers: await adminServers() });
   }
 
   if (pathname === '/api/stats' && method === 'GET') {
