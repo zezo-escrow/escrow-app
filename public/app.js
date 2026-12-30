@@ -14,6 +14,7 @@ const state = {
   kind: 'all',
   server: null,
   alerts: { pending: 0, orders: [] },
+  servers: [],
   photo: null,
   error: '',
   busy: false,
@@ -238,19 +239,25 @@ function updateList() {
 }
 
 function serversView() {
-  const servers = [...new Set(state.offers.map((o) => o.server))];
-  const all = [...new Set(['The Grind', 'Electus', ...servers])];
+  const known = [...new Set([...state.servers, ...state.offers.map((o) => o.server)])].filter(Boolean);
   return `${header()}${chips()}
     <h2>السيرفرات اللي هنتعامل فيها</h2>
-    <p>السيرفرات اللي الوساطة شغالة عليها دلوقتي. الإعلان لازم يكون على واحد منها.</p>
-    ${all.map((name) => {
-      const count = state.offers.filter((o) => o.server === name).length;
-      return `<button class="card" data-filter-server-jump="${esc(name)}">
-        <span class="row"><span class="title">${esc(name)}</span><span class="status">${adsLabel(count)}</span></span>
-        <span class="meta">${count ? 'شغال عليه إعلانات' : 'متاح للوساطة'}</span>
-      </button>`;
-    }).join('')}
-    <div class="note"><strong>اللستة مبدئية</strong> هتضيف وتشيل سيرفرات من الإعدادات في التحديث الجاي.</div>`;
+    <p>السيرفرات اللي الوساطة شغالة عليها دلوقتي.</p>
+    ${known.length
+      ? known.map((name) => {
+        const count = state.offers.filter((o) => o.server === name).length;
+        return `<button class="card" data-filter-server-jump="${esc(name)}">
+          <span class="row"><span class="title">${esc(name)}</span><span class="status">${adsLabel(count)}</span></span>
+          <span class="meta">${count ? 'شغال عليه إعلانات' : 'متاح للوساطة'}</span>
+        </button>`;
+      }).join('')
+      : `<div class="empty">
+          <span class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="5" width="16" height="6" rx="2"/><rect x="4" y="13" width="16" height="6" rx="2"/><path d="M8 8h.01M8 16h.01"/></svg>
+          </span>
+          <p class="empty-title">مفيش سيرفرات مضافة لسه</p>
+          <p class="muted">أسماء السيرفرات هتتضاف قريب، وبعدها أي إعلان جديد يختار منها.</p>
+        </div>`}`;
 }
 
 function howView() {
@@ -360,7 +367,9 @@ function newOfferView() {
         <input id="photoInput" type="file" accept="image/*" hidden />
         ${state.photo ? '<button type="button" class="btn ghost" data-remove-photo="1">شيل الصورة</button>' : ''}
       </div>
-      <div class="field"><label for="server">السيرفر</label><input id="server" name="server" value="The Grind" required /></div>
+      <div class="field"><label for="server">السيرفر</label>${state.servers.length
+        ? `<select id="server" name="server" required>${state.servers.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select>`
+        : '<input id="server" name="server" placeholder="اكتب اسم السيرفر" required />'}</div>
       <div class="field"><label for="amount">الكمية، سلك</label><input id="amount" name="amount" inputmode="numeric" required /></div>
       <div class="field"><label for="price">السعر الكلي، جنيه</label><input id="price" name="price" inputmode="numeric" required /></div>
       <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" required /></div>
@@ -639,8 +648,9 @@ async function loadAlerts() {
 }
 
 async function loadAll() {
-  const offers = await api('/api/offers');
+  const [offers, serverList] = await Promise.all([api('/api/offers'), api('/api/servers').catch(() => ({ servers: [] }))]);
   state.offers = offers.offers;
+  state.servers = serverList.servers || [];
   if (!state.me) {
     state.orders = [];
     return;
