@@ -710,6 +710,8 @@ function offerView() {
         : state.me?.role === 'middle'
         ? `<div class="note">انت الوسيط، فمش بتفتح أوردرات. افتحها من حساب البايع أو المشتري.</div>
         <div class="actions"><button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان (مسؤول)</button></div>`
+        : offer.ownerIsMiddle
+        ? '<div class="note">الإعلان ده على حساب الوسيط نفسه، فمينفعش عليه أوردر. لازم ينزل من حساب بايع أو مشتري.</div>'
         : available <= 0
         ? '<div class="note">الإعلان خلص، مفيش كمية متاحة.</div>'
         : `<div class="field">
