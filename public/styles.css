@@ -724,3 +724,19 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 /* email activation code */
 .code-box { margin-top: 14px; }
 .code-box #code { letter-spacing: .5em; font-size: 20px; text-align: center; font-weight: 700; }
+
+/* own google button */
+.gbtn-own {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; height: 46px; margin: 6px 0 4px;
+  border-radius: 23px; border: 1px solid rgba(255,255,255,.18);
+  background: #11151a; color: #fff; font-size: 14px; font-weight: 700;
+  text-decoration: none; direction: rtl;
+}
+.gbtn-own .gicon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%; background: #fff; color: #4285f4;
+  font-weight: 800; font-size: 14px;
+}
+.gbtn-own.locked { opacity: .45; pointer-events: none; filter: grayscale(1); }
+[data-theme="light"] .gbtn-own { background: #fff; color: #14181d; border-color: rgba(0,0,0,.16); }
