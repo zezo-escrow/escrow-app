@@ -658,8 +658,8 @@ function offerView() {
     ${offer.photoUrl ? `<div class="offer-photo"><img src="${esc(offer.photoUrl)}" alt="صورة الإعلان" /></div>` : ''}
     <dl class="facts">
       <div><dt>السيرفر</dt><dd>${esc(offer.server)}</dd></div>
-      <div><dt>الكمية المتاحة</dt><dd>${Number(available).toLocaleString('en-US')} سلك</dd></div>
-      <div><dt>إجمالي الإعلان</dt><dd>${Number(offer.amount).toLocaleString('en-US')} سلك</dd></div>
+      <div><dt>الكمية المتاحة</dt><dd>${silk(available)}</dd></div>
+      <div><dt>إجمالي الإعلان</dt><dd>${silk(offer.amount)}</dd></div>
       <div><dt>${available < offer.amount ? 'سعر المتاح' : 'السعر'}</dt><dd>${money(available < offer.amount ? Math.round((available * offer.price) / offer.amount) : offer.price)}</dd></div>
       <div><dt>سعر الألف</dt><dd>${money((offer.price / offer.amount) * 1000)}</dd></div>
       <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
@@ -678,7 +678,7 @@ function offerView() {
         : available <= 0
         ? '<div class="note">الإعلان خلص، مفيش كمية متاحة.</div>'
         : `<div class="field">
-          <label for="orderQty">الكمية اللي عايزها (المتاح ${Number(available).toLocaleString('en-US')} سلك)</label>
+          <label for="orderQty">الكمية اللي عايزها (المتاح ${silk(available)})</label>
           <input id="orderQty" type="number" inputmode="numeric" min="1" max="${available}" step="1" value="${available}" />
         </div>
         <p class="muted" id="orderTotal">الإجمالي ${money(Math.round((available * offer.price) / offer.amount))} · سعر الألف ${money(Math.round((offer.price / offer.amount) * 1000))}</p>
@@ -728,7 +728,7 @@ function offerNoOrderCard(offer) {
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
-      <span class="listing-amount">${Number(offer.amount).toLocaleString('en-US')} سلك</span>
+      <span class="listing-amount">${silk(offer.amount)}</span>
       <span class="listing-price">${money(offer.price)}</span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
       <span class="listing-meta">مستني حد يفتح عليه أوردر</span>
