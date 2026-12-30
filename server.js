@@ -117,6 +117,8 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS photo TEXT');
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT DEFAULT 'dark'");
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS lang TEXT DEFAULT 'ar'");
+  await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS payments TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS payments TEXT');
   await run('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
   const fee = await one("SELECT value FROM settings WHERE key = 'fee_pct'");
   if (!fee) await run("INSERT INTO settings(key, value) VALUES('fee_pct', '5')");
@@ -265,6 +267,7 @@ function offerView(row) {
     sellerPhoto: row.owner_photo ? `/api/user-photo/${row.user_id}` : null,
     ownerId: row.user_id,
     photoUrl: row.photo ? (String(row.photo).startsWith('data:') ? `/api/photo/${row.id}` : `/uploads/${row.photo}`) : null,
+    payments: row.payments ? String(row.payments).split(',').filter(Boolean) : [],
     remaining: row.remaining == null ? row.amount : row.remaining,
     remainingPrice: Math.round(((row.remaining == null ? row.amount : row.remaining) * row.price) / row.amount),
     unitPrice: Math.round((row.price / row.amount) * 1000),
@@ -286,6 +289,7 @@ function orderView(row) {
     fee,
     netToSeller: row.price - fee,
     status: row.status,
+    payments: row.payments ? String(row.payments).split(',').filter(Boolean) : [],
     middleSeen: !!row.middle_seen,
     createdAt: row.created_at,
     seller: { id: row.seller_id, name: row.seller_name, photoUrl: row.seller_photo ? `/api/user-photo/${row.seller_id}` : null },
@@ -427,6 +431,11 @@ async function handleApi(req, res, pathname) {
     const price = Math.round(Number(body.price));
     const contact = String(body.contact || '').trim().slice(0, 80);
     const note = String(body.note || '').trim().slice(0, 300);
+    const PAY_METHODS = ['vodafone', 'binance'];
+    const payments = (Array.isArray(body.payments) ? body.payments : [])
+      .map((m) => String(m))
+      .filter((m) => PAY_METHODS.includes(m));
+    if (!payments.length) return json(res, 400, { error: 'اختار طريقة دفع واحدة على الأقل.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
     if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price <= 0) return json(res, 400, { error: 'الكمية والسعر لازم يكونوا أرقام أكبر من صفر.' });
@@ -439,8 +448,8 @@ async function handleApi(req, res, pathname) {
       if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
-    const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
-      .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount);
+    const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
+      .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','));
     const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
     return json(res, 200, { offer: offerView(row) });
   }
@@ -500,9 +509,9 @@ async function handleApi(req, res, pathname) {
     let code = makeCode();
     while (await prep('SELECT 1 FROM orders WHERE code = ?').get(code)) code = makeCode();
     await prep('UPDATE offers SET remaining = ? WHERE id = ?').run(available - wanted, offer.id);
-    const info = await prep(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
-      .run(code, offer.id, offer.kind, offer.server, wanted, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now());
+    const info = await prep(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
+      .run(code, offer.id, offer.kind, offer.server, wanted, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), offer.payments || null);
     const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
     return json(res, 200, { order: orderView(row) });
   }
