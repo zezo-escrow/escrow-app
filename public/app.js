@@ -19,6 +19,8 @@ const state = {
   payments: [],
   vodafone: '',
   binance: '',
+  editing: null,
+  removePhoto: false,
   lang: 'ar',
   theme: 'dark',
   error: '',
@@ -484,7 +486,7 @@ function menuView() {
     </div>
     <div class="rows">
       ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
-      ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلانات بدون طلب')}
+      ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'قناة الدعم هتتضاف')}
     </div>
@@ -637,26 +639,32 @@ async function loadSupport() {
 }
 
 function newOfferView() {
-  if (!state.payments || !state.payments.length) state.payments = ['vodafone', 'binance'];
+  const edit = state.editing || null;
+  if (!state.payments || !state.payments.length) state.payments = edit ? (edit.payments || []) : ['vodafone', 'binance'];
+  const photoSrc = state.photo || (edit && !state.removePhoto ? edit.photoUrl : null);
   return `${header()}
-    <h2>أضف إعلان</h2>
-    <p class="muted">الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل.</p>
-    <div class="seg" id="kindSeg">
+    <h2>${edit ? 'عدّل الإعلان' : 'أضف إعلان'}</h2>
+    <p class="muted">${edit
+      ? 'عدّل اللي انت عايزه واحفظ. الأوردرات اللي مفتوحة بتحتفظ بالسعر اللي اتفق عليه وقتها.'
+      : 'الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل.'}</p>
+    ${edit
+      ? `<div class="fact-line"><span>النوع</span><b>${esc(kindLabel(edit.kind))}</b></div>`
+      : `<div class="seg" id="kindSeg">
       <button class="on" data-kind="sell">بيبيع سلك</button>
       <button data-kind="buy">بيشتري سلك</button>
-    </div>
+    </div>`}
     <form id="offerForm">
       <div class="photo-pick">
-        <div id="photoPreview" class="photo-preview ${state.photo ? 'has' : ''}">${state.photo ? `<img src="${state.photo}" alt="معاينة الصورة" />` : '<span>صورة الإعلان (اختياري)</span>'}</div>
+        <div id="photoPreview" class="photo-preview ${photoSrc ? 'has' : ''}">${photoSrc ? `<img src="${photoSrc}" alt="معاينة الصورة" />` : '<span>صورة الإعلان (اختياري)</span>'}</div>
         <label class="btn" for="photoInput">اختار صورة</label>
         <input id="photoInput" type="file" accept="image/*" hidden />
-        ${state.photo ? '<button type="button" class="btn ghost" data-remove-photo="1">شيل الصورة</button>' : ''}
+        ${photoSrc ? '<button type="button" class="btn ghost" data-remove-photo="1">شيل الصورة</button>' : ''}
       </div>
       <div class="field"><label for="server">السيرفر</label>${state.servers.length
-        ? `<select id="server" name="server" required>${state.servers.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select>`
-        : '<input id="server" name="server" placeholder="اكتب اسم السيرفر" required />'}</div>
-      <div class="field"><label for="amount">الكمية، سلك</label><input id="amount" name="amount" inputmode="numeric" required /></div>
-      <div class="field"><label for="price">السعر الكلي، جنيه</label><input id="price" name="price" inputmode="numeric" required /></div>
+        ? `<select id="server" name="server" required>${state.servers.map((name) => `<option value="${esc(name)}" ${edit && edit.server === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>`
+        : `<input id="server" name="server" placeholder="اكتب اسم السيرفر" value="${esc(edit ? edit.server : '')}" required />`}</div>
+      <div class="field"><label for="amount">الكمية، سلك</label><input id="amount" name="amount" inputmode="numeric" value="${edit ? edit.amount : ''}" required /></div>
+      <div class="field"><label for="price">السعر الكلي، جنيه</label><input id="price" name="price" inputmode="numeric" value="${edit ? edit.price : ''}" required /></div>
       <div class="field">
         <label>طريقة الدفع</label>
         <div class="pay-pick" id="payPick">
@@ -675,10 +683,11 @@ function newOfferView() {
         <input id="binance" name="binance" placeholder="Binance ID" value="${esc(state.binance || '')}" />
         <p class="info-note">المعرف ده بيشوفه المسؤول بس.</p>
       </div>
-      <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" required /></div>
-      <div class="field"><label for="note">ملاحظة (اختياري)</label><textarea id="note" name="note" rows="2"></textarea></div>
+      <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" value="${esc(edit ? edit.contact || '' : '')}" required /></div>
+      <div class="field"><label for="note">ملاحظة (اختياري)</label><textarea id="note" name="note" rows="2">${esc(edit ? edit.note || '' : '')}</textarea></div>
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
-      <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>انشر الإعلان</button></div>
+      <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>${edit ? 'احفظ التعديل' : 'انشر الإعلان'}</button></div>
+      ${edit ? '<div class="actions"><button class="btn ghost" type="button" data-cancel-edit="1">إلغاء التعديل</button></div>' : ''}
     </form>`;
 }
 
@@ -708,13 +717,19 @@ function offerView() {
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
     ${mine
-      ? `<div class="note">ده إعلانك. مستني حد يفتح عليه أوردر.</div>
-      <div class="actions"><button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان</button></div>`
+      ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${silk(available)} سلك، والأصل ${silk(offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
+      <div class="actions">
+        <button class="btn" data-edit-offer="${offer.id}">عدّل الإعلان</button>
+        <button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان</button>
+      </div>`
       : !state.me
         ? '<div class="actions"><button class="btn primary" data-go="auth">سجل دخول عشان تفتح أوردر</button></div>'
         : state.me?.role === 'middle'
         ? `<div class="note">انت الوسيط، فمش بتفتح أوردرات. افتحها من حساب البايع أو المشتري.</div>
-        <div class="actions"><button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان (مسؤول)</button></div>`
+        <div class="actions">
+          <button class="btn" data-edit-offer="${offer.id}">عدّل الإعلان (مسؤول)</button>
+          <button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان (مسؤول)</button>
+        </div>`
         : offer.ownerIsMiddle
         ? '<div class="note">الإعلان ده على حساب الوسيط نفسه، فمينفعش عليه أوردر. لازم ينزل من حساب بايع أو مشتري.</div>'
         : available <= 0
@@ -767,14 +782,17 @@ function myOrderCard(order) {
   </button>`;
 }
 
-function offerNoOrderCard(offer) {
+function offerNoOrderCard(offer, hasOrder) {
+  const left = availableOf(offer);
+  const partial = left < offer.amount;
+  const leftPrice = partial ? Math.round((left * offer.price) / offer.amount) : offer.price;
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
-      <span class="listing-amount">${silk(offer.amount)}</span>
-      <span class="listing-price">${money(offer.price)}</span>
+      <span class="listing-amount">${silk(left)}</span>
+      <span class="listing-price">${money(leftPrice)}</span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
-      <span class="listing-meta">مستني حد يفتح عليه أوردر</span>
+      <span class="listing-meta">${partial ? `فاضل من ${silk(offer.amount)}` : 'الكمية كاملة'} · ${hasOrder ? 'عليه أوردر' : 'مفيش عليه أوردر'}</span>
     </span>
   </button>`;
 }
@@ -816,21 +834,21 @@ function myOrdersView() {
   const finished = orders.filter((o) => o.status === 'done' || o.status === 'canceled');
   const withOrder = new Set(orders.map((o) => o.offerId));
   const myOffers = (state.offers || []).filter((o) => o.ownerId === state.me?.id);
-  const waiting = myOffers.filter((o) => !withOrder.has(o.id) && availableOf(o) > 0);
+  const waiting = myOffers.filter((o) => availableOf(o) > 0);
   return `${header()}
     <h2>أوردراتي</h2>
     ${requestsBlock()}
     <div class="stats">
       <div class="stat"><span class="n">${active.length}</span><span class="l">نشطة</span></div>
       <div class="stat"><span class="n">${finished.length}</span><span class="l">تمت</span></div>
-      <div class="stat"><span class="n">${waiting.length}</span><span class="l">بدون طلب</span></div>
+      <div class="stat"><span class="n">${waiting.length}</span><span class="l">إعلانات متاحة</span></div>
     </div>
     ${sectionHead('أوردرات نشطة', active.length)}
     ${active.length ? active.map(myOrderCard).join('') : '<p class="muted">مفيش أوردرات نشطة دلوقتي.</p>'}
     ${sectionHead('أوردرات تمت', finished.length)}
     ${finished.length ? finished.map(myOrderCard).join('') : '<p class="muted">لسه مفيش أوردر اتقفل.</p>'}
-    ${sectionHead('إعلاناتي اللي لسه مجاش عليها طلب', waiting.length)}
-    ${waiting.length ? `<div class="listings">${waiting.map(offerNoOrderCard).join('')}</div>` : '<p class="muted">كل إعلاناتك عليها أوردرات، أو مفيش إعلانات لسه.</p>'}
+    ${sectionHead('إعلاناتي المتاحة', waiting.length)}
+    ${waiting.length ? `<div class="listings">${waiting.map((o) => offerNoOrderCard(o, withOrder.has(o.id))).join('')}</div>` : '<p class="muted">مفيش إعلانات فيها كمية متاحة دلوقتي.</p>'}
   `;
 }
 
@@ -1213,6 +1231,27 @@ app.addEventListener('click', async (event) => {
     if (field) field.hidden = !on;
     return;
   }
+  if (target.dataset.editOffer) {
+    const offer = (state.offers || []).find((o) => o.id === Number(target.dataset.editOffer)) || state.selectedOffer;
+    if (!offer) return;
+    state.editing = offer;
+    state.payments = (offer.payments || []).slice();
+    state.vodafone = (offer.payout && offer.payout.vodafone) || '';
+    state.binance = (offer.payout && offer.payout.binance) || '';
+    state.photo = null;
+    state.removePhoto = false;
+    state.error = '';
+    return go('new');
+  }
+  if (target.dataset.cancelEdit) {
+    const id = state.editing && state.editing.id;
+    state.editing = null;
+    state.photo = null;
+    state.removePhoto = false;
+    state.error = '';
+    state.selectedOffer = (state.offers || []).find((o) => o.id === id) || state.selectedOffer;
+    return go('offer');
+  }
   if (target.dataset.supportOpen) {
     state.supportUser = Number(target.dataset.supportOpen);
     state.supportMessages = [];
@@ -1248,6 +1287,7 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.removePhoto) {
     state.photo = null;
+    if (state.editing) state.removePhoto = true;
     const box = document.getElementById('photoPreview');
     if (box) {
       box.classList.remove('has');
@@ -1429,7 +1469,8 @@ app.addEventListener('submit', async (event) => {
   }
 
   if (form.id === 'offerForm') {
-    const kind = document.querySelector('#kindSeg button.on')?.dataset.kind || 'sell';
+    const edit = state.editing || null;
+    const kind = edit ? edit.kind : (document.querySelector('#kindSeg button.on')?.dataset.kind || 'sell');
     const pays = state.payments || [];
     const vf = (document.getElementById('vodafone')?.value || '').trim();
     const bn = (document.getElementById('binance')?.value || '').trim();
@@ -1449,15 +1490,30 @@ app.addEventListener('submit', async (event) => {
       vodafone: pays.includes('vodafone') ? vf : '',
       binance: pays.includes('binance') ? bn : '',
     };
+    if (edit) {
+      payload.kind = edit.kind;
+      payload.removePhoto = !!state.removePhoto;
+    }
     state.busy = true;
     try {
-      await api('/api/offers', { method: 'POST', body: payload });
+      const saved = edit
+        ? await api(`/api/offers/${edit.id}`, { method: 'PUT', body: payload })
+        : await api('/api/offers', { method: 'POST', body: payload });
       await loadAll();
       state.busy = false;
       state.photo = null;
+      state.removePhoto = false;
       state.payments = ['vodafone', 'binance'];
       state.vodafone = '';
       state.binance = '';
+      if (edit) {
+        state.editing = null;
+        state.selectedOffer = (saved && saved.offer) || (state.offers || []).find((o) => o.id === edit.id) || null;
+        state.view = 'offer';
+        render();
+        toast('الإعلان اتعدل.');
+        return;
+      }
       state.view = 'offers';
       render();
       toast('الإعلان اتنشر.');
