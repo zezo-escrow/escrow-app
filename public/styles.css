@@ -645,7 +645,10 @@ dd.party { display: inline-flex; align-items: center; justify-content: flex-end;
   background: var(--card); border: 1px solid var(--hairline); color: var(--ink-2);
   font: inherit; font-weight: 600;
 }
-.pay-opt.on { border-color: var(--teal); color: var(--ink); background: rgba(244, 81, 74, 0.12); }
+.pay-opt.on { border-color: var(--teal); color: var(--ink); background: rgba(244, 81, 74, 0.12); font-weight: 700; }
+.pay-opt .tick { display: inline-block; width: 1.1em; font-weight: 800; color: var(--accent, #f4514a); }
+[data-theme="light"] .pay-opt .tick { color: #d93b33; }
+.pay-handle[hidden] { display: none; }
 [data-theme="light"] .pay-opt.on { background: #fdece9; }
 .pay-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 .pay-badge {
@@ -653,3 +656,10 @@ dd.party { display: inline-flex; align-items: center; justify-content: flex-end;
   background: #1f262f; border: 1px solid #313a45; color: #dbe3ec;
 }
 [data-theme="light"] .pay-badge { background: #f2eee9; border-color: #e4ded7; color: #39424b; }
+
+/* طلبات الموافقة */
+.row-item.static { cursor: default; align-items: flex-start; }
+.req-actions { display: flex; gap: 8px; margin-top: 8px; }
+button.btn.small.primary { background: var(--teal); border-color: var(--teal); color: #fff; }
+
+.pay-line { display: block; }
