@@ -9,6 +9,7 @@ const state = {
   orders: [],
   order: null,
   messages: [],
+  sendingChat: false,
   selectedOffer: null,
   query: '',
   kind: 'all',
@@ -1161,19 +1162,28 @@ function stopPolling() {
   pollTimer = null;
 }
 
+function mergeMessages(list) {
+  const byId = new Map((state.messages || []).map((m) => [m.id, m]));
+  (list || []).forEach((m) => byId.set(m.id, m));
+  state.messages = [...byId.values()].sort((x, y) => x.id - y.id);
+}
+
+let pollBusy = false;
+
 function startPolling() {
   stopPolling();
   pollTimer = setInterval(async () => {
-    if (state.view !== 'order' || !state.order) return;
+    if (state.view !== 'order' || !state.order || pollBusy) return;
+    pollBusy = true;
     try {
-      const since = state.messages.length ? state.messages[state.messages.length - 1].id : 0;
+      const since = (state.messages || []).reduce((max, m) => (m.id > max ? m.id : max), 0);
       const [msgs, ord] = await Promise.all([
         api(`/api/orders/${state.order.id}/messages?since=${since}`),
         api(`/api/orders/${state.order.id}`),
       ]);
       let changed = false;
       if (msgs.messages.length) {
-        state.messages = [...state.messages, ...msgs.messages];
+        mergeMessages(msgs.messages);
         changed = true;
       }
       if (ord.order.status !== state.order.status) {
@@ -1183,6 +1193,8 @@ function startPolling() {
       if (changed) render();
     } catch {
       /* quiet */
+    } finally {
+      pollBusy = false;
     }
   }, 4000);
 }
@@ -1565,16 +1577,21 @@ app.addEventListener('submit', async (event) => {
   }
 
   if (form.id === 'chatForm') {
+    if (state.sendingChat) return;
     const input = document.getElementById('chatInput');
     const body = input.value.trim();
     if (!body) return;
+    state.sendingChat = true;
     input.value = '';
     try {
       const { message } = await api(`/api/orders/${state.order.id}/messages`, { method: 'POST', body: { body } });
-      state.messages = [...state.messages, message];
+      mergeMessages([message]);
       render();
     } catch (error) {
+      input.value = body;
       toast(error.message);
+    } finally {
+      state.sendingChat = false;
     }
   }
 });
@@ -1582,7 +1599,7 @@ app.addEventListener('submit', async (event) => {
 async function refreshMessages() {
   if (!state.order) return;
   const { messages } = await api(`/api/orders/${state.order.id}/messages?since=0`);
-  state.messages = messages;
+  mergeMessages(messages);
   render();
 }
 
