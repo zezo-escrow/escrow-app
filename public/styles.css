@@ -740,3 +740,23 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 }
 .gbtn-own.locked { opacity: .45; pointer-events: none; filter: grayscale(1); }
 [data-theme="light"] .gbtn-own { background: #fff; color: #14181d; border-color: rgba(0,0,0,.16); }
+
+/* إدارة السيرفرات (لوحة الوسيط) */
+.srv-admin { display: flex; flex-direction: column; gap: 10px; }
+.srv-admin-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-radius: 14px;
+  background: var(--card, rgba(255,255,255,.04)); border: 1px solid var(--line, rgba(255,255,255,.08));
+}
+.srv-admin-row.is-hidden { opacity: .55; }
+.srv-admin-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.srv-admin-main b { font-size: 15px; }
+.srv-admin-main .muted { font-size: 12px; }
+.srv-admin-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.srv-admin-row.editing { flex-wrap: wrap; }
+.srv-admin-row.editing input {
+  flex: 1 1 140px; min-width: 0; padding: 9px 11px; border-radius: 10px;
+  border: 1px solid var(--line, rgba(255,255,255,.14)); background: var(--input, rgba(255,255,255,.05));
+  color: inherit; font: inherit;
+}
+.srv-admin-actions .btn.small { padding: 6px 10px; font-size: 12px; }
