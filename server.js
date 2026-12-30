@@ -698,7 +698,7 @@ async function handleApi(req, res, pathname) {
         SELECT u.id, u.name, u.photo,
                COUNT(*) FILTER (WHERE sm.from_admin = 0 AND sm.read_by_admin = 0) AS unread,
                MAX(sm.created_at) AS last_at,
-               (SELECT body FROM support_messages x WHERE x.user_id = u.id ORDER BY x.id DESC LIMIT 1) AS last_body
+               (SELECT body FROM support_messages x WHERE x.user_id = u.id AND x.auto = 0 ORDER BY x.id DESC LIMIT 1) AS last_body
         FROM support_messages sm JOIN users u ON u.id = sm.user_id
         GROUP BY u.id, u.name, u.photo
         ORDER BY last_at DESC
