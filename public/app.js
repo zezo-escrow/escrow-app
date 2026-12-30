@@ -599,29 +599,30 @@ function serversView() {
 
 let adminServersSeq = 0;
 
-async function loadAdminServers() {
+async function loadAdminServers(opts) {
   if (!state.me || state.me.role !== 'middle') { state.adminServers = []; return; }
   const seq = ++adminServersSeq;
   try {
     const res = await api('/api/admin/servers');
-    if (seq !== adminServersSeq) return;
+    if (seq !== adminServersSeq && !(opts && opts.force)) return;
     state.adminServers = res.servers || [];
   } catch {
-    if (seq === adminServersSeq) state.adminServers = [];
+    if (seq === adminServersSeq || (opts && opts.force)) state.adminServers = [];
   }
 }
 
 let adminUsersSeq = 0;
 
-async function loadAdminUsers() {
+async function loadAdminUsers(opts) {
   if (!state.me || state.me.role !== 'middle') { state.adminUsers = []; return; }
   const seq = ++adminUsersSeq;
   try {
     const res = await api('/api/admin/users');
-    if (seq !== adminUsersSeq) return; // رد قديم وصل متأخر، منكتبش فوق الأحدث
+    // رد قديم وصل متأخر مايكتبش فوق الأحدث؛ إلا لو التحديث ده هو الأحدث فعلًا
+    if (seq !== adminUsersSeq && !(opts && opts.force)) return;
     state.adminUsers = res.users || [];
   } catch {
-    if (seq === adminUsersSeq) state.adminUsers = [];
+    if (seq === adminUsersSeq || (opts && opts.force)) state.adminUsers = [];
   }
 }
 
@@ -1837,7 +1838,7 @@ app.addEventListener('click', async (event) => {
     if (!confirm('تخلي الحساب ده مسؤول؟ هيشوف كل الأوردرات ويقدر يتحكم في السيرفرات والحسابات.')) return;
     try {
       await api('/api/admin/users/role', { method: 'POST', body: { userId, role: 'middle' } });
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast('الحساب بقى مسؤول.');
     } catch (error) {
@@ -1850,7 +1851,7 @@ app.addEventListener('click', async (event) => {
     if (!confirm('تشيل صلاحية المسؤول من الحساب ده؟')) return;
     try {
       await api('/api/admin/users/role', { method: 'POST', body: { userId, role: 'user' } });
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast('صلاحية المسؤول اتشالت.');
     } catch (error) {
@@ -1891,7 +1892,7 @@ app.addEventListener('click', async (event) => {
     const blocked = target.dataset.blocked === '1';
     try {
       await api('/api/admin/users/block-ads', { method: 'POST', body: { userId, blocked: !blocked } });
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast(blocked ? 'الحساب بقى يقدر ينزّل إعلانات.' : 'الحساب اتمنع من تنزيل إعلانات.');
     } catch (error) {
@@ -1905,7 +1906,7 @@ app.addEventListener('click', async (event) => {
     if (!wasSuspended && !confirm('توقف الحساب ده؟ هيخرج من التطبيق ومش هيقدر يدخل تاني لحد ما ترجّعه.')) return;
     try {
       await api('/api/admin/users/suspend', { method: 'POST', body: { userId, suspended: !wasSuspended } });
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast(wasSuspended ? 'الحساب رجع يشتغل.' : 'الحساب اتوقف.');
     } catch (error) {
@@ -1917,7 +1918,7 @@ app.addEventListener('click', async (event) => {
     const userId = Number(target.dataset.clearWarns);
     try {
       await api('/api/admin/users/clear-warnings', { method: 'POST', body: { userId } });
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast('التحذيرات اتمسحت.');
     } catch (error) {
@@ -2070,7 +2071,7 @@ app.addEventListener('submit', async (event) => {
     try {
       const res = await api('/api/admin/users/delete', { method: 'POST', body: { userId, confirm } });
       state.deleteFor = null;
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast(res.mode === 'anonymized' ? 'الحساب اتمسح، وسجل أوردراته القديمة فضل محفوظ.' : 'الحساب اتمسح.');
     } catch (error) {
@@ -2086,7 +2087,7 @@ app.addEventListener('submit', async (event) => {
     try {
       await api('/api/admin/users/warn', { method: 'POST', body: { userId, body } });
       state.warnFor = null;
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast('التحذير اتبعت للحساب.');
     } catch (error) {
@@ -2101,7 +2102,7 @@ app.addEventListener('submit', async (event) => {
     try {
       await api('/api/admin/users/note', { method: 'POST', body: { userId, note } });
       state.noteFor = null;
-      await loadAdminUsers();
+      await loadAdminUsers({ force: true });
       render();
       toast('الملاحظة اتحفظت.');
     } catch (error) {
