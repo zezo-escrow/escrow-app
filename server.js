@@ -142,6 +142,11 @@ async function initDb() {
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS currency TEXT');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS method TEXT');
   await pool.query('ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS currency TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS agreed_at TEXT');
+  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_phone_key ON users (lower(phone)) WHERE phone IS NOT NULL');
+  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email)) WHERE email IS NOT NULL');
   await run('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
   const fee = await one("SELECT value FROM settings WHERE key = 'fee_pct'");
   if (!fee) await run("INSERT INTO settings(key, value) VALUES('fee_pct', '5')");
@@ -231,12 +236,13 @@ async function currentUser(req) {
   if (!token) return null;
   const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!session) return null;
-  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang FROM users WHERE id = ?').get(session.user_id);
+  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at FROM users WHERE id = ?').get(session.user_id);
   if (!row) return null;
   return {
     id: row.id, name: row.name, role: row.role, created_at: row.created_at,
     photoUrl: row.photo ? `/api/user-photo/${row.id}` : null,
     theme: row.theme || 'dark', lang: row.lang || 'ar',
+    phone: row.phone || null, agreedAt: row.agreed_at || null,
   };
 }
 
@@ -330,6 +336,7 @@ function orderView(row, viewer) {
     payout: seesPayout && (row.vodafone || row.binance)
       ? { vodafone: row.vodafone || null, binance: row.binance || null }
       : null,
+    agreement: { seller: row.seller_agreed || null, buyer: row.buyer_agreed || null },
     middleSeen: !!row.middle_seen,
     createdAt: row.created_at,
     seller: { id: row.seller_id, name: row.seller_name, photoUrl: row.seller_photo ? `/api/user-photo/${row.seller_id}` : null },
@@ -340,7 +347,8 @@ function orderView(row, viewer) {
 
 const orderSelect = `
 SELECT o.*, s.name AS seller_name, b.name AS buyer_name, m.name AS middle_name,
-       s.photo AS seller_photo, b.photo AS buyer_photo, m.photo AS middle_photo
+       s.photo AS seller_photo, b.photo AS buyer_photo, m.photo AS middle_photo,
+       s.agreed_at AS seller_agreed, b.agreed_at AS buyer_agreed
 FROM orders o
 JOIN users s ON s.id = o.seller_id
 JOIN users b ON b.id = o.buyer_id
@@ -354,6 +362,15 @@ function makeCode() {
   return `ZM-${code}`;
 }
 
+function normalizePhone(input) {
+  let digits = String(input || '').replace(/\D/g, '');
+  if (digits.startsWith('0020')) digits = digits.slice(4);
+  else if (digits.startsWith('20')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (!/^1[0125][0-9]{8}$/.test(digits)) return null;
+  return `0${digits}`;
+}
+
 async function handleApi(req, res, pathname) {
   const user = await currentUser(req);
   const method = req.method;
@@ -362,17 +379,69 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { user, feePct: Number(await getSetting('fee_pct', '5')) });
   }
 
+  if (pathname === '/api/config' && method === 'GET') {
+    return json(res, 200, { googleClientId: process.env.GOOGLE_CLIENT_ID || null });
+  }
+
+  if (pathname === '/api/agree' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (!user.agreedAt) await prep('UPDATE users SET agreed_at = ? WHERE id = ?').run(now(), user.id);
+    const fresh = await prep('SELECT agreed_at FROM users WHERE id = ?').get(user.id);
+    return json(res, 200, { agreedAt: fresh.agreed_at || null });
+  }
+
+  if (pathname === '/api/auth/google' && method === 'POST') {
+    if (!process.env.GOOGLE_CLIENT_ID) return json(res, 400, { error: 'تسجيل الدخول بجوجل مش متفعّل على السيرفر.' });
+    const body = await readBody(req);
+    const credential = String(body.credential || '');
+    if (!credential) return json(res, 400, { error: 'مفيش بيانات من جوجل.' });
+    let info = null;
+    try {
+      const res2 = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential));
+      if (res2.ok) info = await res2.json();
+    } catch (e) { info = null; }
+    if (!info || String(info.aud) !== String(process.env.GOOGLE_CLIENT_ID)) return json(res, 401, { error: 'تسجيل الدخول بجوجل مش مظبوط، جرب تاني.' });
+    if (!(info.email_verified === true || String(info.email_verified) === 'true')) return json(res, 401, { error: 'إيميل جوجل ده مش متأكد.' });
+    const email = String(info.email || '').trim().toLowerCase();
+    if (!email) return json(res, 401, { error: 'جوجل مابعتش إيميل.' });
+    let row = await prep('SELECT * FROM users WHERE lower(email) = ?').get(email);
+    if (!row) {
+      let base = String(info.name || email.split('@')[0]).trim().slice(0, 26) || 'لاعب';
+      let name = base;
+      let n = 1;
+      while (await prep('SELECT 1 FROM users WHERE lower(name) = lower(?)').get(name)) { name = `${base}${n}`; n += 1; }
+      const count = Number((await prep('SELECT COUNT(*) AS n FROM users WHERE is_demo = 0').get()).n);
+      const role = count === 0 ? 'middle' : 'user';
+      const info2 = await prep('INSERT INTO users(name, pass_hash, role, created_at, email, agreed_at) VALUES(?,?,?,?,?,?) RETURNING id')
+        .run(name, hashPassword(crypto.randomBytes(18).toString('hex')), role, now(), email, now());
+      row = await prep('SELECT * FROM users WHERE id = ?').get(info2.rows[0].id);
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
+    setSessionCookie(res, token);
+    return json(res, 200, { user: { id: row.id, name: row.name, role: row.role } });
+  }
+
   if (pathname === '/api/register' && method === 'POST') {
     const body = await readBody(req);
-    const name = String(body.name || '').trim();
+    const rawPhone = String(body.phone || '').replace(/[\s\-()]/g, '');
+    const phone = normalizePhone(rawPhone);
     const password = String(body.password || '');
-    if (name.length < 2 || name.length > 30) return json(res, 400, { error: 'الاسم لازم يكون من 2 لـ30 حرف.' });
+    const agree = body.agree === true || body.agree === 'true' || body.agree === 1;
+    if (!phone) return json(res, 400, { error: 'اكتب رقم موبايل مصري صح، زي 01012345678.' });
     if (password.length < 6) return json(res, 400, { error: 'الباسورد لازم 6 حروف أو أكتر.' });
-    const existing = await prep('SELECT id FROM users WHERE lower(name) = lower(?)').get(name);
-    if (existing) return json(res, 409, { error: 'الاسم ده متاخد.' });
+    if (!agree) return json(res, 400, { error: 'لازم توافق على اتفاقية الاستخدام عشان تعمل حساب.' });
+    const existing = await prep('SELECT id FROM users WHERE phone = ?').get(phone);
+    if (existing) return json(res, 409, { error: 'الرقم ده متسجل بالفعل. سجل دخول بيه.' });
+    let name = String(body.name || '').trim();
+    if (name.length < 2) name = `لاعب ${phone.slice(-4)}`;
+    if (name.length > 30) return json(res, 400, { error: 'الاسم لازم يكون لـ30 حرف بالكتير.' });
+    const sameName = await prep('SELECT id FROM users WHERE lower(name) = lower(?)').get(name);
+    if (sameName) return json(res, 409, { error: 'الاسم ده متاخد، اختار اسم تاني.' });
     const count = Number((await prep('SELECT COUNT(*) AS n FROM users WHERE is_demo = 0').get()).n);
     const role = count === 0 ? 'middle' : 'user';
-    const info = await prep('INSERT INTO users(name, pass_hash, role, created_at) VALUES(?,?,?,?) RETURNING id').run(name, hashPassword(password), role, now());
+    const info = await prep('INSERT INTO users(name, pass_hash, role, created_at, phone, agreed_at) VALUES(?,?,?,?,?,?) RETURNING id')
+      .run(name, hashPassword(password), role, now(), phone, now());
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, info.rows[0].id, now());
     setSessionCookie(res, token);
@@ -381,10 +450,13 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/login' && method === 'POST') {
     const body = await readBody(req);
-    const name = String(body.name || '').trim();
+    const identifier = String(body.name || '').trim();
     const password = String(body.password || '');
-    const row = await prep('SELECT * FROM users WHERE lower(name) = lower(?)').get(name);
-    if (!row || !checkPassword(password, row.pass_hash)) return json(res, 401, { error: 'الاسم أو الباسورد غلط.' });
+    const asPhone = normalizePhone(identifier.replace(/[\s\-()]/g, ''));
+    const row = asPhone
+      ? await prep('SELECT * FROM users WHERE phone = ?').get(asPhone)
+      : await prep('SELECT * FROM users WHERE lower(name) = lower(?)').get(identifier);
+    if (!row || !checkPassword(password, row.pass_hash)) return json(res, 401, { error: 'الاسم أو الرقم أو الباسورد غلط.' });
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
@@ -477,6 +549,13 @@ async function handleApi(req, res, pathname) {
       .map((m) => String(m))
       .filter((m) => PAY_METHODS.includes(m));
     if (!payments.length) return json(res, 400, { error: 'اختار طريقة دفع واحدة على الأقل.' });
+    const dupeOffer = await prep('SELECT id FROM offers WHERE user_id = ? AND lower(server) = lower(?) AND kind = ?').get(user.id, server, kind);
+    if (dupeOffer) {
+      return json(res, 400, {
+        error: `عندك إعلان ${kind === 'sell' ? 'بيع' : 'شراء'} على سيرفر ${server} بالفعل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء في كل سيرفر.`,
+        limit: true,
+      });
+    }
     const vodafone = String(body.vodafone || '').trim().slice(0, 40);
     const binance = String(body.binance || '').trim().slice(0, 60);
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
@@ -572,6 +651,14 @@ async function handleApi(req, res, pathname) {
       if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
+    const clash = await prep('SELECT id FROM offers WHERE user_id = ? AND lower(server) = lower(?) AND kind = ? AND id != ?')
+      .get(row.user_id, server, row.kind, row.id);
+    if (clash) {
+      return json(res, 400, {
+        error: `عندك إعلان ${row.kind === 'sell' ? 'بيع' : 'شراء'} على السيرفر ده بالفعل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء في كل سيرفر.`,
+        limit: true,
+      });
+    }
     await prep(`UPDATE offers SET server = ?, amount = ?, price = ?, contact = ?, note = ?, photo = ?, remaining = ?, payments = ?, vodafone = ?, binance = ?, unit_price = ?, unit_price_usd = ?, price_usd = ? WHERE id = ?`)
       .run(server, amount, price, contact, note, photoName, amount, payments.join(','),
         payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, unitPrice, unitPriceUsd, priceUsd, id);
@@ -608,6 +695,7 @@ async function handleApi(req, res, pathname) {
     if (!request) return json(res, 404, { error: 'الطلب مش موجود.' });
     if (request.owner_id !== user.id) return json(res, 403, { error: 'الموافقة لصاحب الإعلان بس.' });
     if (request.status !== 'pending') return json(res, 400, { error: 'الطلب ده اتقرر خلاص.' });
+    if (requestMatch[2] === 'accept' && !user.agreedAt) return json(res, 400, { error: 'لازم توافق على اتفاقية الاستخدام الأول.', needAgreement: true });
 
     if (requestMatch[2] === 'reject') {
       await prep("UPDATE order_requests SET status = 'rejected' WHERE id = ?").run(request.id);
@@ -679,6 +767,7 @@ async function handleApi(req, res, pathname) {
     const dealPrice = currency === 'USD'
       ? Math.round((wanted / 1000) * unitForOrder * 100) / 100
       : Math.round((wanted / 1000) * unitForOrder);
+    if (!user.agreedAt) return json(res, 400, { error: 'لازم توافق على اتفاقية الاستخدام الأول.', needAgreement: true });
     const duplicate = await prep("SELECT id FROM order_requests WHERE offer_id = ? AND requester_id = ? AND status = 'pending'").get(offer.id, user.id);
     if (duplicate) return json(res, 400, { error: 'عندك طلب مستني موافقة صاحب الإعلان بالفعل.' });
     const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency) VALUES(?,?,?,?,?,?,?,?) RETURNING id')
