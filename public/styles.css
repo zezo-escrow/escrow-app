@@ -668,3 +668,11 @@ button.btn.small.primary { background: var(--teal); border-color: var(--teal); c
 
 .per-k { font-size: .72em; font-weight: 600; opacity: .75; }
 input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px rgba(255, 107, 99, .5); }
+
+.cur-filter { display: flex; gap: 8px; margin: 10px 0 4px; }
+.cur-chip { border: 1px solid var(--hairline); background: transparent; color: var(--ink-3); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; }
+.cur-chip.on { border-color: var(--teal); color: var(--ink); background: rgba(244, 81, 74, .12); font-weight: 700; }
+[data-theme="light"] .cur-chip.on { background: #fdece9; }
+
+.price-chunk { display: inline-block; white-space: nowrap; }
+.price-sep { opacity: .5; }
