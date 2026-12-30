@@ -96,6 +96,17 @@ CREATE TABLE IF NOT EXISTS messages (
   body TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS order_requests (
+  id SERIAL PRIMARY KEY,
+  offer_id INTEGER NOT NULL,
+  owner_id INTEGER NOT NULL,
+  requester_id INTEGER NOT NULL,
+  amount INTEGER NOT NULL,
+  price INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  order_id INTEGER
+);
 CREATE TABLE IF NOT EXISTS support_messages (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -118,6 +129,10 @@ async function initDb() {
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT DEFAULT 'dark'");
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS lang TEXT DEFAULT 'ar'");
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS payments TEXT');
+  await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS vodafone TEXT');
+  await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS binance TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS vodafone TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS binance TEXT');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS payments TEXT');
   await run('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
   const fee = await one("SELECT value FROM settings WHERE key = 'fee_pct'");
@@ -253,14 +268,16 @@ function serveStatic(req, res, pathname) {
   return true;
 }
 
-function offerView(row) {
+function offerView(row, viewer) {
+  const canSeeContact = !viewer || viewer.role === 'middle' || row.user_id === viewer.id;
   return {
     id: row.id,
     kind: row.kind,
     server: row.server,
     amount: row.amount,
     price: row.price,
-    contact: row.contact,
+    contact: canSeeContact ? row.contact : null,
+    contactHidden: !canSeeContact,
     note: row.note,
     createdAt: row.created_at,
     seller: row.owner_name,
@@ -268,6 +285,10 @@ function offerView(row) {
     ownerId: row.user_id,
     photoUrl: row.photo ? (String(row.photo).startsWith('data:') ? `/api/photo/${row.id}` : `/uploads/${row.photo}`) : null,
     payments: row.payments ? String(row.payments).split(',').filter(Boolean) : [],
+    payout: canSeeContact && (row.vodafone || row.binance)
+      ? { vodafone: row.vodafone || null, binance: row.binance || null }
+      : null,
+    payoutHidden: !canSeeContact && !!(row.vodafone || row.binance),
     remaining: row.remaining == null ? row.amount : row.remaining,
     remainingPrice: Math.round(((row.remaining == null ? row.amount : row.remaining) * row.price) / row.amount),
     unitPrice: Math.round((row.price / row.amount) * 1000),
@@ -275,8 +296,9 @@ function offerView(row) {
   };
 }
 
-function orderView(row) {
+function orderView(row, viewer) {
   const fee = Math.round((row.price * row.fee_pct) / 100);
+  const seesPayout = !!viewer && viewer.role === 'middle';
   return {
     id: row.id,
     code: row.code,
@@ -290,6 +312,9 @@ function orderView(row) {
     netToSeller: row.price - fee,
     status: row.status,
     payments: row.payments ? String(row.payments).split(',').filter(Boolean) : [],
+    payout: seesPayout && (row.vodafone || row.binance)
+      ? { vodafone: row.vodafone || null, binance: row.binance || null }
+      : null,
     middleSeen: !!row.middle_seen,
     createdAt: row.created_at,
     seller: { id: row.seller_id, name: row.seller_name, photoUrl: row.seller_photo ? `/api/user-photo/${row.seller_id}` : null },
@@ -419,7 +444,7 @@ async function handleApi(req, res, pathname) {
       SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id
       ORDER BY of.id DESC LIMIT 200
     `).all();
-    return json(res, 200, { offers: rows.map(offerView) });
+    return json(res, 200, { offers: rows.map((row) => offerView(row, user)) });
   }
 
   if (pathname === '/api/offers' && method === 'POST') {
@@ -436,6 +461,10 @@ async function handleApi(req, res, pathname) {
       .map((m) => String(m))
       .filter((m) => PAY_METHODS.includes(m));
     if (!payments.length) return json(res, 400, { error: 'اختار طريقة دفع واحدة على الأقل.' });
+    const vodafone = String(body.vodafone || '').trim().slice(0, 40);
+    const binance = String(body.binance || '').trim().slice(0, 60);
+    if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
+    if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
     if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price <= 0) return json(res, 400, { error: 'الكمية والسعر لازم يكونوا أرقام أكبر من صفر.' });
@@ -448,8 +477,9 @@ async function handleApi(req, res, pathname) {
       if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
-    const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
-      .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','));
+    const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments, vodafone, binance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
+      .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','),
+        payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null);
     const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
     return json(res, 200, { offer: offerView(row) });
   }
@@ -470,14 +500,72 @@ async function handleApi(req, res, pathname) {
   if (offerMatch && method === 'GET') {
     const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
-    return json(res, 200, { offer: offerView(row) });
+    return json(res, 200, { offer: offerView(row, user) });
+  }
+
+  if (pathname === '/api/requests' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const select = `
+      SELECT r.*, o.server, o.kind, o.payments, o.remaining, o.amount AS offer_amount,
+             ow.name AS owner_name, ow.photo AS owner_photo,
+             rq.name AS requester_name, rq.photo AS requester_photo
+      FROM order_requests r
+      JOIN offers o ON o.id = r.offer_id
+      JOIN users ow ON ow.id = r.owner_id
+      JOIN users rq ON rq.id = r.requester_id`;
+    const map = (r) => ({
+      id: r.id, offerId: r.offer_id, status: r.status, amount: r.amount, price: r.price,
+      createdAt: r.created_at, server: r.server, kind: r.kind, payments: r.payments ? String(r.payments).split(',') : [],
+      owner: { id: r.owner_id, name: r.owner_name, photoUrl: r.owner_photo ? `/api/user-photo/${r.owner_id}` : null },
+      requester: { id: r.requester_id, name: r.requester_name, photoUrl: r.requester_photo ? `/api/user-photo/${r.requester_id}` : null },
+      orderId: r.order_id || null,
+    });
+    const incoming = await prep(`${select} WHERE r.owner_id = ? AND r.status = 'pending' ORDER BY r.id DESC LIMIT 50`).all(user.id);
+    const outgoing = await prep(`${select} WHERE r.requester_id = ? ORDER BY r.id DESC LIMIT 50`).all(user.id);
+    return json(res, 200, { incoming: incoming.map(map), outgoing: outgoing.map(map) });
+  }
+
+  const requestMatch = pathname.match(/^\/api\/requests\/(\d+)\/(accept|reject)$/);
+  if (requestMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const request = await prep('SELECT * FROM order_requests WHERE id = ?').get(Number(requestMatch[1]));
+    if (!request) return json(res, 404, { error: 'الطلب مش موجود.' });
+    if (request.owner_id !== user.id) return json(res, 403, { error: 'الموافقة لصاحب الإعلان بس.' });
+    if (request.status !== 'pending') return json(res, 400, { error: 'الطلب ده اتقرر خلاص.' });
+
+    if (requestMatch[2] === 'reject') {
+      await prep("UPDATE order_requests SET status = 'rejected' WHERE id = ?").run(request.id);
+      return json(res, 200, { ok: true, status: 'rejected' });
+    }
+
+    const offer = await prep('SELECT * FROM offers WHERE id = ?').get(request.offer_id);
+    if (!offer) return json(res, 404, { error: 'الإعلان مش موجود.' });
+    const middle = await prep("SELECT id, name FROM users WHERE role = 'middle' ORDER BY id LIMIT 1").get();
+    if (!middle) return json(res, 400, { error: 'مفيش وسيط مسجل في التطبيق لسه.' });
+    if (middle.id === offer.user_id || middle.id === request.requester_id) return json(res, 400, { error: 'الوسيط مش ينفع يكون طرف في الأوردر.' });
+    const available = offer.remaining == null ? offer.amount : offer.remaining;
+    if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
+    if (request.amount > available) return json(res, 400, { error: `المتاح ${available} سلك بس.` });
+    const dealPrice = Math.round((request.amount * offer.price) / offer.amount);
+    const sellerId = offer.kind === 'sell' ? offer.user_id : request.requester_id;
+    const buyerId = offer.kind === 'sell' ? request.requester_id : offer.user_id;
+    let code = makeCode();
+    while (await prep('SELECT 1 FROM orders WHERE code = ?').get(code)) code = makeCode();
+    await prep('UPDATE offers SET remaining = ? WHERE id = ?').run(available - request.amount, offer.id);
+    const info = await prep(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments, vodafone, binance)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
+      .run(code, offer.id, offer.kind, offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), offer.payments || null, offer.vodafone || null, offer.binance || null);
+    await prep("UPDATE order_requests SET status = 'accepted', order_id = ? WHERE id = ?").run(info.rows[0].id, request.id);
+    const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
+    return json(res, 200, { order: orderView(row, user), status: 'accepted' });
   }
 
   if (pathname === '/api/alerts' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [] });
+    const incoming = Number((await prep("SELECT COUNT(*) AS n FROM order_requests WHERE owner_id = ? AND status = 'pending'").get(user.id)).n);
+    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [], requests: incoming });
     const rows = await prep(`${orderSelect} WHERE o.middle_id = ? AND o.middle_seen = 0 AND o.status NOT IN ('done','canceled') ORDER BY o.id DESC LIMIT 20`).all(user.id);
-    return json(res, 200, { pending: rows.length, orders: rows.map(orderView) });
+    return json(res, 200, { pending: rows.length, orders: rows.map(orderView), requests: incoming });
   }
 
   if (pathname === '/api/orders' && method === 'GET') {
@@ -485,7 +573,7 @@ async function handleApi(req, res, pathname) {
     const rows = user.role === 'middle'
       ? await prep(`${orderSelect} ORDER BY o.id DESC LIMIT 200`).all()
       : await prep(`${orderSelect} WHERE o.seller_id = ? OR o.buyer_id = ? ORDER BY o.id DESC LIMIT 200`).all(user.id, user.id);
-    return json(res, 200, { orders: rows.map(orderView) });
+    return json(res, 200, { orders: rows.map((r) => orderView(r, user)) });
   }
 
   if (pathname === '/api/orders' && method === 'POST') {
@@ -494,26 +582,20 @@ async function handleApi(req, res, pathname) {
     const offer = await prep('SELECT * FROM offers WHERE id = ?').get(Number(body.offerId));
     if (!offer) return json(res, 404, { error: 'الإعلان مش موجود.' });
     if (offer.user_id === user.id) return json(res, 400, { error: 'مش ينفع تفتح أوردر على إعلانك.' });
-    const middle = await prep("SELECT id, name FROM users WHERE role = 'middle' ORDER BY id LIMIT 1").get();
-    if (!middle) return json(res, 400, { error: 'مفيش وسيط مسجل في التطبيق لسه.' });
-    if (middle.id === user.id) return json(res, 400, { error: 'الوسيط مش بيفتح أوردرات، هو بيقف في النص.' });
-    if (middle.id === offer.user_id) return json(res, 400, { error: 'الإعلان ده بتاع الوسيط نفسه، فمش ينفع يبقى طرف في أوردر.' });
+    if (user.role === 'middle') return json(res, 400, { error: 'الوسيط مش بيفتح أوردرات، هو بيقف في النص.' });
+    const offerOwner = await prep('SELECT role FROM users WHERE id = ?').get(offer.user_id);
+    if (offerOwner && offerOwner.role === 'middle') return json(res, 400, { error: 'الإعلان ده لصاحب الوساطة نفسه، مش بينفع عليه أوردر.' });
     const available = offer.remaining == null ? offer.amount : offer.remaining;
     if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
     const wanted = body.amount == null || body.amount === '' ? available : Math.round(Number(body.amount));
     if (!Number.isFinite(wanted) || wanted <= 0) return json(res, 400, { error: 'اكتب كمية صحيحة.' });
     if (wanted > available) return json(res, 400, { error: `المتاح ${available} سلك بس.` });
     const dealPrice = Math.round((wanted * offer.price) / offer.amount);
-    const sellerId = offer.kind === 'sell' ? offer.user_id : user.id;
-    const buyerId = offer.kind === 'sell' ? user.id : offer.user_id;
-    let code = makeCode();
-    while (await prep('SELECT 1 FROM orders WHERE code = ?').get(code)) code = makeCode();
-    await prep('UPDATE offers SET remaining = ? WHERE id = ?').run(available - wanted, offer.id);
-    const info = await prep(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
-      .run(code, offer.id, offer.kind, offer.server, wanted, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), offer.payments || null);
-    const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
-    return json(res, 200, { order: orderView(row) });
+    const duplicate = await prep("SELECT id FROM order_requests WHERE offer_id = ? AND requester_id = ? AND status = 'pending'").get(offer.id, user.id);
+    if (duplicate) return json(res, 400, { error: 'عندك طلب مستني موافقة صاحب الإعلان بالفعل.' });
+    const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at) VALUES(?,?,?,?,?,?,?) RETURNING id')
+      .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now());
+    return json(res, 200, { request: { id: Number(info.rows[0].id), status: 'pending', amount: wanted, price: dealPrice } });
   }
 
   const orderMatch = pathname.match(/^\/api\/orders\/(\d+)$/);
@@ -524,7 +606,7 @@ async function handleApi(req, res, pathname) {
     const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id);
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     if (row.middle_id === user.id && !row.middle_seen) await prep('UPDATE orders SET middle_seen = 1 WHERE id = ?').run(row.id);
-    return json(res, 200, { order: orderView(row) });
+    return json(res, 200, { order: orderView(row, user) });
   }
 
   const statusMatch = pathname.match(/^\/api\/orders\/(\d+)\/status$/);
@@ -550,7 +632,7 @@ async function handleApi(req, res, pathname) {
       await prep('UPDATE offers SET remaining = LEAST(amount, COALESCE(remaining, amount) + ?) WHERE id = ?').run(row.amount, row.offer_id);
     }
     const updated = await prep(`${orderSelect} WHERE o.id = ?`).get(row.id);
-    return json(res, 200, { order: orderView(updated) });
+    return json(res, 200, { order: orderView(updated, user) });
   }
 
   const messagesMatch = pathname.match(/^\/api\/orders\/(\d+)\/messages$/);
