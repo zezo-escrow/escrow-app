@@ -117,6 +117,16 @@ CREATE TABLE IF NOT EXISTS support_messages (
   read_by_admin INTEGER NOT NULL DEFAULT 0,
   read_by_user INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS email_codes (
+  id SERIAL PRIMARY KEY,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  purpose TEXT NOT NULL DEFAULT 'signup',
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -145,6 +155,10 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS agreed_at TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TEXT');
+  await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS name TEXT');
+  await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS pass_hash TEXT');
+  await pool.query('CREATE INDEX IF NOT EXISTS email_codes_email_idx ON email_codes (lower(email))');
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_phone_key ON users (lower(phone)) WHERE phone IS NOT NULL');
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email)) WHERE email IS NOT NULL');
   await run('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
@@ -362,6 +376,42 @@ function makeCode() {
   return `ZM-${code}`;
 }
 
+async function mailerConfig() {
+  const key = process.env.RESEND_API_KEY || (await getSetting('resend_api_key', ''));
+  const from = process.env.MAIL_FROM || (await getSetting('mail_from', '')) || 'Sro Market <onboarding@resend.dev>';
+  return key ? { key, from } : null;
+}
+
+async function sendMail({ to, subject, text }) {
+  const cfg = await mailerConfig();
+  if (!cfg) return { ok: false, reason: 'no_provider' };
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: cfg.from, to: [to], subject, text }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      return { ok: false, reason: 'provider_error', status: res.status, body: body.slice(0, 300) };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: 'network', detail: String(error && error.message) };
+  }
+}
+
+function codeHash(email, code) {
+  return crypto.createHash('sha256').update(`${String(email).toLowerCase()}:${code}:sromarket`).digest('hex');
+}
+
+function validEmail(value) {
+  const email = String(value || '').trim().toLowerCase();
+  if (email.length < 6 || email.length > 120) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) return null;
+  return email;
+}
+
 async function googleClientId() {
   if (process.env.GOOGLE_CLIENT_ID) return process.env.GOOGLE_CLIENT_ID;
   const row = await prep('SELECT value FROM settings WHERE key = ?').get('google_client_id');
@@ -386,7 +436,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/config' && method === 'GET') {
-    return json(res, 200, { googleClientId: await googleClientId() });
+    return json(res, 200, { googleClientId: await googleClientId(), emailSignup: !!(await mailerConfig()) });
   }
 
   if (pathname === '/api/agree' && method === 'POST') {
@@ -429,6 +479,92 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { user: { id: row.id, name: row.name, role: row.role } });
   }
 
+  if (pathname === '/api/signup/start' && method === 'POST') {
+    const body = await readBody(req);
+    const email = validEmail(body.email);
+    const password = String(body.password || '');
+    const agree = body.agree === true || body.agree === 'true' || body.agree === 1;
+    if (!email) return json(res, 400, { error: 'اكتب إيميل صح، زي name@gmail.com.' });
+    if (password.length < 6) return json(res, 400, { error: 'الباسورد لازم 6 حروف أو أكتر.' });
+    if (!agree) return json(res, 400, { error: 'لازم توافق على اتفاقية الاستخدام عشان تعمل حساب.' });
+    const taken = await prep('SELECT id FROM users WHERE lower(email) = ?').get(email);
+    if (taken) return json(res, 409, { error: 'الإيميل ده متسجل بالفعل. سجل دخول بيه.' });
+    const mailer = await mailerConfig();
+    if (!mailer) return json(res, 503, { error: 'إرسال كود التفعيل مش متفعّل على السيرفر لسه.', mailNotConfigured: true });
+    const recent = await prep("SELECT created_at FROM email_codes WHERE lower(email) = ? AND purpose = 'signup' ORDER BY id DESC LIMIT 1").get(email);
+    if (recent && Date.now() - Date.parse(recent.created_at) < 45_000) {
+      return json(res, 429, { error: 'استنى شوية قبل ما تطلب كود تاني.' });
+    }
+    const code = String(crypto.randomInt(100000, 1000000));
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const wanted = String(body.name || '').trim().slice(0, 30);
+    await prep('INSERT INTO email_codes(email, code_hash, purpose, expires_at, created_at, name, pass_hash) VALUES(?,?,?,?,?,?,?)')
+      .run(email, codeHash(email, code), 'signup', expiresAt, now(), wanted, hashPassword(password));
+    const sent = await sendMail({
+      to: email,
+      subject: 'كود تفعيل حسابك في Sro Market',
+      text: `كود التفعيل بتاعك في Sro Market: ${code}\n\nالكود صالح 15 دقيقة. لو مش انت اللي طلبت، اتجاهل الرسالة.`,
+    });
+    if (!sent.ok) return json(res, 502, { error: 'الكود مابعتش. جرب تاني بعد شوية.', detail: sent.reason });
+    return json(res, 200, { sent: true, email, expiresInMinutes: 15 });
+  }
+
+  if (pathname === '/api/signup/resend' && method === 'POST') {
+    const body = await readBody(req);
+    const email = validEmail(body.email);
+    if (!email) return json(res, 400, { error: 'الإيميل مش مظبوط.' });
+    const mailer = await mailerConfig();
+    if (!mailer) return json(res, 503, { error: 'إرسال كود التفعيل مش متفعّل على السيرفر لسه.', mailNotConfigured: true });
+    const last = await prep("SELECT * FROM email_codes WHERE lower(email) = ? AND purpose = 'signup' ORDER BY id DESC LIMIT 1").get(email);
+    if (!last) return json(res, 400, { error: 'مفيش طلب تسجيل للإيميل ده. ابدأ التسجيل من الأول.' });
+    if (Date.now() - Date.parse(last.created_at) < 45_000) return json(res, 429, { error: 'استنى شوية قبل ما تطلب كود تاني.' });
+    const code = String(crypto.randomInt(100000, 1000000));
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    await prep('INSERT INTO email_codes(email, code_hash, purpose, expires_at, created_at, name, pass_hash) VALUES(?,?,?,?,?,?,?)')
+      .run(email, codeHash(email, code), 'signup', expiresAt, now(), last.name, last.pass_hash);
+    const sent = await sendMail({
+      to: email,
+      subject: 'كود تفعيل حسابك في Sro Market',
+      text: `كود التفعيل بتاعك في Sro Market: ${code}\n\nالكود صالح 15 دقيقة.`,
+    });
+    if (!sent.ok) return json(res, 502, { error: 'الكود مابعتش. جرب تاني بعد شوية.' });
+    return json(res, 200, { sent: true, email });
+  }
+
+  if (pathname === '/api/signup/verify' && method === 'POST') {
+    const body = await readBody(req);
+    const email = validEmail(body.email);
+    const code = String(body.code || '').replace(/\s/g, '');
+    if (!email) return json(res, 400, { error: 'الإيميل مش مظبوط.' });
+    if (!/^[0-9]{6}$/.test(code)) return json(res, 400, { error: 'الكود 6 أرقام.' });
+    const row = await prep("SELECT * FROM email_codes WHERE lower(email) = ? AND purpose = 'signup' AND used = 0 ORDER BY id DESC LIMIT 1").get(email);
+    if (!row) return json(res, 400, { error: 'مفيش كود مبعوت للإيميل ده. اطلب كود جديد.' });
+    if (row.attempts >= 6) return json(res, 429, { error: 'جربت كتير. اطلب كود جديد.' });
+    if (Date.now() > Date.parse(row.expires_at)) return json(res, 400, { error: 'الكود انتهت صلاحيته. اطلب كود جديد.' });
+    if (codeHash(email, code) !== row.code_hash) {
+      await prep('UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+      return json(res, 400, { error: 'الكود غلط. راجع الرسالة وجرب تاني.' });
+    }
+    await prep('UPDATE email_codes SET used = 1 WHERE id = ?').run(row.id);
+    let user = await prep('SELECT * FROM users WHERE lower(email) = ?').get(email);
+    if (!user) {
+      let base = String(row.name || '').trim();
+      if (base.length < 2) base = email.split('@')[0].slice(0, 20) || 'لاعب';
+      let name = base;
+      let n = 1;
+      while (await prep('SELECT 1 FROM users WHERE lower(name) = lower(?)').get(name)) { name = `${base}${n}`; n += 1; }
+      const count = Number((await prep('SELECT COUNT(*) AS n FROM users WHERE is_demo = 0').get()).n);
+      const role = count === 0 ? 'middle' : 'user';
+      const info = await prep('INSERT INTO users(name, pass_hash, role, created_at, email, email_verified_at, agreed_at) VALUES(?,?,?,?,?,?,?) RETURNING id')
+        .run(name, row.pass_hash || hashPassword(crypto.randomBytes(18).toString('hex')), role, now(), email, now(), now());
+      user = await prep('SELECT * FROM users WHERE id = ?').get(info.rows[0].id);
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, user.id, now());
+    setSessionCookie(res, token);
+    return json(res, 200, { user: { id: user.id, name: user.name, role: user.role } });
+  }
+
   if (pathname === '/api/register' && method === 'POST') {
     if (await googleClientId()) {
       return json(res, 400, { error: 'التسجيل بحساب جوجل بس دلوقتي. اضغط زرار جوجل.', googleOnly: true });
@@ -463,9 +599,12 @@ async function handleApi(req, res, pathname) {
     const identifier = String(body.name || '').trim();
     const password = String(body.password || '');
     const asPhone = normalizePhone(identifier.replace(/[\s\-()]/g, ''));
+    const asEmail = validEmail(identifier);
     const row = asPhone
       ? await prep('SELECT * FROM users WHERE phone = ?').get(asPhone)
-      : await prep('SELECT * FROM users WHERE lower(name) = lower(?)').get(identifier);
+      : asEmail
+        ? await prep('SELECT * FROM users WHERE lower(email) = ?').get(asEmail)
+        : await prep('SELECT * FROM users WHERE lower(name) = lower(?)').get(identifier);
     if (!row || !checkPassword(password, row.pass_hash)) return json(res, 401, { error: 'الاسم أو الرقم أو الباسورد غلط.' });
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
