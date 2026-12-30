@@ -717,7 +717,7 @@ function offerView() {
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
     ${mine
-      ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${silk(available)} سلك، والأصل ${silk(offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
+      ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${silk(available)}، والأصل ${silk(offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
       <div class="actions">
         <button class="btn" data-edit-offer="${offer.id}">عدّل الإعلان</button>
         <button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان</button>
