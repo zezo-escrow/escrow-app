@@ -20,6 +20,10 @@ const state = {
   servers: [],
   adminServers: [],
   renameServer: null,
+  adminUsers: [],
+  warnFor: null,
+  noteFor: null,
+  notices: [],
   photo: null,
   payments: [],
   vodafone: '',
@@ -518,9 +522,23 @@ function homeInfo() {
   </section>`;
 }
 
+function noticesBlock() {
+  const list = (state.notices || []).filter((n) => !n.readAt);
+  if (!list.length) return '';
+  return list.map((n) => `<div class="notice-card" data-notice-id="${n.id}">
+      <span class="notice-icon" aria-hidden="true">!</span>
+      <div class="notice-body">
+        <b>تحذير من المسؤول</b>
+        <p>${esc(n.body)}</p>
+      </div>
+      <button class="btn small ghost" data-notice-read="${n.id}">تمام</button>
+    </div>`).join('');
+}
+
 function homeView() {
   const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled');
   return `${header()}
+    ${noticesBlock()}
     ${state.me?.role === 'middle' && state.alerts.pending ? `<button class="alert-card" data-go="myorders">
       <span class="alert-dot" aria-hidden="true"></span>
       <span class="alert-text">عندك ${state.alerts.pending} أوردر مستني وساطتك</span>
@@ -586,6 +604,71 @@ async function loadAdminServers() {
   } catch {
     state.adminServers = [];
   }
+}
+
+async function loadAdminUsers() {
+  if (!state.me || state.me.role !== 'middle') { state.adminUsers = []; return; }
+  try {
+    const res = await api('/api/admin/users');
+    state.adminUsers = res.users || [];
+  } catch {
+    state.adminUsers = [];
+  }
+}
+
+function adminUsersView() {
+  const list = state.adminUsers || [];
+  const rows = list.map((u) => {
+    const isAdmin = u.role === 'middle';
+    const flags = [
+      u.suspended ? '<span class="flag danger">موقوف</span>' : '',
+      u.blockedAds ? '<span class="flag">ممنوع من الإعلانات</span>' : '',
+      u.warnCount ? `<span class="flag warn">${u.warnCount} تحذير</span>` : '',
+    ].join('');
+    const warnForm = state.warnFor === u.id
+      ? `<form class="admin-inline" data-warn-form="${u.id}">
+          <textarea name="body" maxlength="400" rows="3" placeholder="اكتب التحذير اللي هيوصل للحساب"></textarea>
+          <div class="admin-inline-actions">
+            <button class="btn small primary" type="submit">ابعت التحذير</button>
+            <button class="btn small ghost" type="button" data-cancel-warn="1">إلغاء</button>
+          </div>
+        </form>`
+      : '';
+    const noteForm = state.noteFor === u.id
+      ? `<form class="admin-inline" data-note-form="${u.id}">
+          <input name="note" maxlength="300" value="${esc(u.note || '')}" placeholder="ملاحظة داخلية للمسؤول بس" />
+          <div class="admin-inline-actions">
+            <button class="btn small primary" type="submit">احفظ الملاحظة</button>
+            <button class="btn small ghost" type="button" data-cancel-note="1">إلغاء</button>
+          </div>
+        </form>`
+      : '';
+    return `<div class="acct-row${u.suspended ? ' is-suspended' : ''}">
+        <div class="acct-head">
+          <span class="avatar small">${esc((u.name || '?').trim().charAt(0).toUpperCase())}</span>
+          <div class="acct-main">
+            <b>${esc(u.name)}${isAdmin ? ' <span class="acct-role">مسؤول</span>' : ''}</b>
+            <span class="muted">${u.ads} إعلان · ${u.orders} أوردر</span>
+          </div>
+        </div>
+        ${flags ? `<div class="acct-flags">${flags}</div>` : ''}
+        ${u.note ? `<p class="acct-note">ملاحظتك: ${esc(u.note)}</p>` : ''}
+        ${warnForm}${noteForm}
+        ${isAdmin ? '' : `<div class="acct-actions">
+          <button class="btn small" data-warn-user="${u.id}">تحذير</button>
+          <button class="btn small" data-block-user="${u.id}" data-blocked="${u.blockedAds ? '1' : '0'}">${u.blockedAds ? 'اسمح بالإعلانات' : 'منع الإعلانات'}</button>
+          <button class="btn small danger" data-suspend-user="${u.id}" data-suspended="${u.suspended ? '1' : '0'}">${u.suspended ? 'رجّعه' : 'وقف الحساب'}</button>
+          <button class="btn small ghost" data-note-user="${u.id}">ملاحظة</button>
+          ${u.warnCount ? `<button class="btn small ghost" data-clear-warns="${u.id}">مسح التحذيرات</button>` : ''}
+        </div>`}
+      </div>`;
+  }).join('');
+
+  return `${header()}
+    <h2>إدارة الحسابات</h2>
+    <p class="muted">من هنا تتابع كل حساب: تبعتله تحذير، تمنعه من تنزيل إعلانات، أو توقف حسابه خالص. التحذير بيوصل للحساب في الرئيسية وفي شات المساعدة والدعم.</p>
+    ${list.length ? `<div class="acct-list">${rows}</div>` : '<p class="muted">مفيش حسابات لسه.</p>'}
+  `;
 }
 
 function adminServersView() {
@@ -719,6 +802,7 @@ function menuView() {
       ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
+      ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
@@ -751,6 +835,8 @@ function accountView() {
       <div class="fact-line"><span>الاسم</span><b>${esc(name)}</b></div>
       <div class="fact-line"><span>الدور</span><b>${middle ? 'وسيط مسؤول' : 'مستخدم'}</b></div>
       <div class="fact-line"><span>تاريخ التسجيل</span><b>${since}</b></div>
+      ${state.me?.warnCount ? `<div class="fact-line"><span>التحذيرات</span><b class="warn-text">${state.me.warnCount}</b></div>` : ''}
+      ${state.me?.blockedAds ? '<div class="fact-line"><span>تنزيل إعلانات</span><b class="warn-text">ممنوع</b></div>' : ''}
     </div>
     <div class="card static rows">
       ${menuRow('myorders', 'doc', 'أوردراتي', 'كل الأوردرات اللي ليك فيها')}
@@ -784,6 +870,11 @@ function settingsView() {
            <p class="info-note">العمولة بيغيرها الوسيط المسؤول بس.</p>`}
     </section>
     ${middle ? `<section class="info-card">
+      <h3 class="info-title">الحسابات</h3>
+      <p class="info-note">شوف كل الحسابات، ابعت تحذير، امنع حساب من الإعلانات، أو وقّفه.</p>
+      <div class="actions"><button class="btn" data-go="adminusers">إدارة الحسابات</button></div>
+    </section>
+    <section class="info-card">
       <h3 class="info-title">سيرفرات التطبيق</h3>
       <p class="info-note">ضيف سيرفر جديد أو شيل سيرفر من اللستة اللي المستخدمين بيختاروا منها.</p>
       <div class="actions"><button class="btn" data-go="adminservers">إدارة السيرفرات</button></div>
@@ -869,6 +960,7 @@ function newOfferView() {
   if (!state.payments || !state.payments.length) state.payments = edit ? (edit.payments || []) : ['vodafone', 'binance'];
   const photoSrc = state.photo || (edit && !state.removePhoto ? edit.photoUrl : null);
   return `${header()}
+    ${!edit && state.me?.blockedAds ? '<div class="notice-card block"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-body"><b>ممنوع من تنزيل إعلانات</b><p>المسؤول قافل عليك تنزيل إعلانات جديدة. كلّمه من صفحة المساعدة والدعم.</p></div></div>' : ''}
     <h2>${edit ? 'عدّل الإعلان' : 'أضف إعلان'}</h2>
     <p class="muted">${edit
       ? 'عدّل اللي انت عايزه واحفظ. الكمية اللي هتكتبها هي المتاح دلوقتي زي ما هي. الأوردرات اللي مفتوحة بتحتفظ بالسعر اللي اتفق عليه وقتها.'
@@ -1162,7 +1254,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers'];
 
 function render() {
   applyChrome();
@@ -1180,6 +1272,7 @@ function render() {
     account: accountView,
     settings: settingsView,
     adminservers: adminServersView,
+    adminusers: adminUsersView,
     terms: termsView,
     agreement: agreementView,
     support: supportView,
@@ -1383,6 +1476,7 @@ async function boot() {
     const me = await api('/api/me');
     state.me = me.user;
     state.feePct = me.feePct;
+    state.notices = me.notices || [];
     if (me.user?.lang) state.lang = me.user.lang;
     if (me.user?.theme) state.theme = me.user.theme;
   } catch {
@@ -1426,6 +1520,7 @@ function go(view) {
   stopPolling();
   if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
   if (view === 'adminservers') loadAdminServers().then(render).catch(() => render());
+  if (view === 'adminusers') loadAdminUsers().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
     state.supportMessages = [];
@@ -1688,6 +1783,74 @@ app.addEventListener('click', async (event) => {
     state.kind = 'all';
     return go('offers');
   }
+  if (target.dataset.noticeRead) {
+    const id = Number(target.dataset.noticeRead);
+    try {
+      await api('/api/notices/read', { method: 'POST', body: { id } });
+      state.notices = (state.notices || []).map((n) => (n.id === id ? { ...n, readAt: new Date().toISOString() } : n));
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.warnUser) {
+    state.warnFor = Number(target.dataset.warnUser);
+    state.noteFor = null;
+    return render();
+  }
+  if (target.dataset.cancelWarn) {
+    state.warnFor = null;
+    return render();
+  }
+  if (target.dataset.noteUser) {
+    state.noteFor = Number(target.dataset.noteUser);
+    state.warnFor = null;
+    return render();
+  }
+  if (target.dataset.cancelNote) {
+    state.noteFor = null;
+    return render();
+  }
+  if (target.dataset.blockUser) {
+    const userId = Number(target.dataset.blockUser);
+    const blocked = target.dataset.blocked === '1';
+    try {
+      await api('/api/admin/users/block-ads', { method: 'POST', body: { userId, blocked: !blocked } });
+      await loadAdminUsers();
+      render();
+      toast(blocked ? 'الحساب بقى يقدر ينزّل إعلانات.' : 'الحساب اتمنع من تنزيل إعلانات.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.suspendUser) {
+    const userId = Number(target.dataset.suspendUser);
+    const wasSuspended = target.dataset.suspended === '1';
+    if (!wasSuspended && !confirm('توقف الحساب ده؟ هيخرج من التطبيق ومش هيقدر يدخل تاني لحد ما ترجّعه.')) return;
+    try {
+      await api('/api/admin/users/suspend', { method: 'POST', body: { userId, suspended: !wasSuspended } });
+      await loadAdminUsers();
+      render();
+      toast(wasSuspended ? 'الحساب رجع يشتغل.' : 'الحساب اتوقف.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.clearWarns) {
+    const userId = Number(target.dataset.clearWarns);
+    try {
+      await api('/api/admin/users/clear-warnings', { method: 'POST', body: { userId } });
+      await loadAdminUsers();
+      render();
+      toast('التحذيرات اتمسحت.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
   if (target.dataset.renameServer) {
     state.renameServer = target.dataset.renameServer;
     return render();
@@ -1825,6 +1988,37 @@ app.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
   state.error = '';
+
+  if (form.dataset.warnForm) {
+    const userId = Number(form.dataset.warnForm);
+    const body = (form.querySelector('textarea[name="body"]')?.value || '').trim();
+    if (!body) return;
+    try {
+      await api('/api/admin/users/warn', { method: 'POST', body: { userId, body } });
+      state.warnFor = null;
+      await loadAdminUsers();
+      render();
+      toast('التحذير اتبعت للحساب.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+
+  if (form.dataset.noteForm) {
+    const userId = Number(form.dataset.noteForm);
+    const note = (form.querySelector('input[name="note"]')?.value || '').trim();
+    try {
+      await api('/api/admin/users/note', { method: 'POST', body: { userId, note } });
+      state.noteFor = null;
+      await loadAdminUsers();
+      render();
+      toast('الملاحظة اتحفظت.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
 
   if (form.id === 'addServerForm') {
     const name = (form.querySelector('input[name="name"]')?.value || '').trim();
