@@ -1,0 +1,19 @@
+{
+  "name": "Sro Market · وساطة سلك",
+  "short_name": "Sro Market",
+  "description": "وساطة سلك مضمونة بين لاعبي السيرفرات: السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1116",
+  "theme_color": "#0e1116",
+  "categories": ["shopping", "finance"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
