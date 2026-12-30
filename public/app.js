@@ -22,6 +22,7 @@ const state = {
   renameServer: null,
   adminUsers: [],
   warnFor: null,
+  deleteFor: null,
   noteFor: null,
   notices: [],
   photo: null,
@@ -662,11 +663,20 @@ function adminUsersView() {
         ${flags ? `<div class="acct-flags">${flags}</div>` : ''}
         ${u.note ? `<p class="acct-note">ملاحظتك: ${esc(u.note)}</p>` : ''}
         ${warnForm}${noteForm}
+        ${state.deleteFor === u.id ? `<form class="admin-inline danger-box" data-delete-form="${u.id}">
+          <p class="danger-note">مسح الحساب نهائي: بياناته وإعلاناته بتتمسح، وباسوردده بيتبطل، والإيميل والرقم بيرجعوا فاضيين فينفع يتعمل حساب جديد بيهم. اكتب اسم الحساب (${esc(u.name)}) عشان نأكد.</p>
+          <input name="confirm" placeholder="اكتب اسم الحساب هنا" autocomplete="off" required />
+          <div class="admin-inline-actions">
+            <button class="btn small danger" type="submit">امسح الحساب نهائي</button>
+            <button class="btn small ghost" type="button" data-cancel-delete="1">إلغاء</button>
+          </div>
+        </form>` : ''}
         ${isAdmin ? '' : `<div class="acct-actions">
           <button class="btn small" data-warn-user="${u.id}">تحذير</button>
           <button class="btn small" data-block-user="${u.id}" data-blocked="${u.blockedAds ? '1' : '0'}">${u.blockedAds ? 'اسمح بالإعلانات' : 'منع الإعلانات'}</button>
           <button class="btn small danger" data-suspend-user="${u.id}" data-suspended="${u.suspended ? '1' : '0'}">${u.suspended ? 'رجّعه' : 'وقف الحساب'}</button>
           <button class="btn small ghost" data-note-user="${u.id}">ملاحظة</button>
+          <button class="btn small ghost" data-delete-user="${u.id}">امسح الحساب</button>
           ${u.warnCount ? `<button class="btn small ghost" data-clear-warns="${u.id}">مسح التحذيرات</button>` : ''}
         </div>`}
       </div>`;
@@ -1802,6 +1812,16 @@ app.addEventListener('click', async (event) => {
     }
     return;
   }
+  if (target.dataset.deleteUser) {
+    state.deleteFor = Number(target.dataset.deleteUser);
+    state.warnFor = null;
+    state.noteFor = null;
+    return render();
+  }
+  if (target.dataset.cancelDelete) {
+    state.deleteFor = null;
+    return render();
+  }
   if (target.dataset.warnUser) {
     state.warnFor = Number(target.dataset.warnUser);
     state.noteFor = null;
@@ -1996,6 +2016,22 @@ app.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
   state.error = '';
+
+  if (form.dataset.deleteForm) {
+    const userId = Number(form.dataset.deleteForm);
+    const confirm = (form.querySelector('input[name="confirm"]')?.value || '').trim();
+    if (!confirm) return;
+    try {
+      const res = await api('/api/admin/users/delete', { method: 'POST', body: { userId, confirm } });
+      state.deleteFor = null;
+      await loadAdminUsers();
+      render();
+      toast(res.mode === 'anonymized' ? 'الحساب اتمسح، وسجل أوردراته القديمة فضل محفوظ.' : 'الحساب اتمسح.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
 
   if (form.dataset.warnForm) {
     const userId = Number(form.dataset.warnForm);
