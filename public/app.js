@@ -596,23 +596,31 @@ function serversView() {
         </div>`}`;
 }
 
+let adminServersSeq = 0;
+
 async function loadAdminServers() {
   if (!state.me || state.me.role !== 'middle') { state.adminServers = []; return; }
+  const seq = ++adminServersSeq;
   try {
     const res = await api('/api/admin/servers');
+    if (seq !== adminServersSeq) return;
     state.adminServers = res.servers || [];
   } catch {
-    state.adminServers = [];
+    if (seq === adminServersSeq) state.adminServers = [];
   }
 }
 
+let adminUsersSeq = 0;
+
 async function loadAdminUsers() {
   if (!state.me || state.me.role !== 'middle') { state.adminUsers = []; return; }
+  const seq = ++adminUsersSeq;
   try {
     const res = await api('/api/admin/users');
+    if (seq !== adminUsersSeq) return; // رد قديم وصل متأخر، منكتبش فوق الأحدث
     state.adminUsers = res.users || [];
   } catch {
-    state.adminUsers = [];
+    if (seq === adminUsersSeq) state.adminUsers = [];
   }
 }
 
