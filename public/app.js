@@ -232,7 +232,7 @@ function header() {
   return `<header class="topbar">
     ${left}
     <span class="brand" aria-label="Sro Market">
-      <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <svg class="brand-mark" width="26" height="26" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient id="smGold" x1="0.1" y1="0" x2="0.9" y2="1">
             <stop offset="0" stop-color="#fbeab8"/><stop offset=".45" stop-color="#e5b95f"/><stop offset="1" stop-color="#a97a24"/>
@@ -270,7 +270,7 @@ function authView() {
   const google = state.googleClientId;
   return `<div class="auth">
     <div class="auth-brand" aria-label="Sro Market">
-      <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <svg class="brand-mark" width="26" height="26" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient id="smGold" x1="0.1" y1="0" x2="0.9" y2="1">
             <stop offset="0" stop-color="#fbeab8"/><stop offset=".45" stop-color="#e5b95f"/><stop offset="1" stop-color="#a97a24"/>
