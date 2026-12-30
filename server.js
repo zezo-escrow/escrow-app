@@ -412,6 +412,17 @@ function validEmail(value) {
   return email;
 }
 
+async function googleClientSecret() {
+  if (process.env.GOOGLE_CLIENT_SECRET) return process.env.GOOGLE_CLIENT_SECRET;
+  const row = await prep('SELECT value FROM settings WHERE key = ?').get('google_client_secret');
+  return row && row.value ? String(row.value) : null;
+}
+
+function googleRedirectUri(req) {
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'escrow-app-gtdb.onrender.com';
+  return `https://${String(host).split(',')[0].trim()}/auth/google/callback`;
+}
+
 async function googleClientId() {
   if (process.env.GOOGLE_CLIENT_ID) return process.env.GOOGLE_CLIENT_ID;
   const row = await prep('SELECT value FROM settings WHERE key = ?').get('google_client_id');
@@ -433,6 +444,80 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/me' && method === 'GET') {
     return json(res, 200, { user, feePct: Number(await getSetting('fee_pct', '5')) });
+  }
+
+  if (pathname === '/auth/google/start' && method === 'GET') {
+    const cid = await googleClientId();
+    if (!cid) return json(res, 400, { error: 'تسجيل الدخول بجوجل مش متفعّل.' });
+    const state = crypto.randomBytes(16).toString('hex');
+    res.setHeader('set-cookie', `gstate=${state}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
+    const params = new URLSearchParams({
+      client_id: cid,
+      redirect_uri: googleRedirectUri(req),
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    });
+    res.writeHead(302, { location: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` });
+    res.end();
+    return true;
+  }
+
+  if (pathname === '/auth/google/callback' && method === 'GET') {
+    const url = new URL(req.url, 'https://x');
+    const code = url.searchParams.get('code') || '';
+    const state = url.searchParams.get('state') || '';
+    const cookieState = parseCookies(req).gstate || '';
+    if (!code || !state || state !== cookieState) {
+      res.writeHead(302, { location: '/?auth=failed' });
+      res.end();
+      return true;
+    }
+    const cid = await googleClientId();
+    const secret = await googleClientSecret();
+    if (!cid || !secret) { res.writeHead(302, { location: '/?auth=failed' }); res.end(); return true; }
+    let email = null;
+    let name = '';
+    try {
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code, client_id: cid, client_secret: secret, redirect_uri: googleRedirectUri(req), grant_type: 'authorization_code' }),
+      });
+      const tokens = await tokenRes.json();
+      if (!tokenRes.ok || !tokens.id_token) throw new Error('token exchange failed');
+      const payload = JSON.parse(Buffer.from(String(tokens.id_token).split('.')[1], 'base64').toString('utf8'));
+      if (String(payload.aud) !== String(cid)) throw new Error('bad audience');
+      if (!(payload.email_verified === true || String(payload.email_verified) === 'true')) throw new Error('email not verified');
+      email = String(payload.email || '').toLowerCase();
+      name = String(payload.name || '').slice(0, 26);
+    } catch (e) {
+      res.writeHead(302, { location: '/?auth=failed' });
+      res.end();
+      return true;
+    }
+    if (!email) { res.writeHead(302, { location: '/?auth=failed' }); res.end(); return true; }
+    let row = await prep('SELECT * FROM users WHERE lower(email) = ?').get(email);
+    if (!row) {
+      let base = name.trim() || email.split('@')[0].slice(0, 20) || 'لاعب';
+      let uniq = base;
+      let n = 1;
+      while (await prep('SELECT 1 FROM users WHERE lower(name) = lower(?)').get(uniq)) { uniq = `${base}${n}`; n += 1; }
+      const count = Number((await prep('SELECT COUNT(*) AS n FROM users WHERE is_demo = 0').get()).n);
+      const role = count === 0 ? 'middle' : 'user';
+      const ins = await prep('INSERT INTO users(name, pass_hash, role, created_at, email, email_verified_at, agreed_at) VALUES(?,?,?,?,?,?,?) RETURNING id')
+        .run(uniq, hashPassword(crypto.randomBytes(18).toString('hex')), role, now(), email, now(), now());
+      row = await prep('SELECT * FROM users WHERE id = ?').get(ins.rows[0].id);
+    } else if (!row.email_verified_at) {
+      await prep('UPDATE users SET email_verified_at = ? WHERE id = ?').run(now(), row.id);
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
+    setSessionCookie(res, token);
+    res.writeHead(302, { location: '/' });
+    res.end();
+    return true;
   }
 
   if (pathname === '/api/config' && method === 'GET') {
