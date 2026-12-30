@@ -294,6 +294,21 @@ function authView() {
       <button class="${isLogin ? 'on' : ''}" data-auth="login">تسجيل دخول</button>
       <button class="${isLogin ? '' : 'on'}" data-auth="register">حساب جديد</button>
     </div>
+    ${!isLogin && !google && state.emailSignup && state.signupStage === 'code' ? `<div class="code-box">
+      <p class="muted" style="text-align:center">بعتنا كود 6 أرقام على <bdi>${esc(state.signupEmail || '')}</bdi>. اكتبه هنا.</p>
+      <form id="codeForm">
+        <div class="field"><label for="code">كود التفعيل</label>
+          <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" dir="ltr" required />
+        </div>
+        ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
+        <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>أكّد الحساب</button></div>
+      </form>
+      <div class="actions">
+        <button class="btn" type="button" data-resend-code="1" ${state.busy ? 'disabled' : ''}>ابعت الكود تاني</button>
+        <button class="btn ghost" type="button" data-signup-edit="1">غيّر الإيميل</button>
+      </div>
+      ${state.codeSent ? `<p class="info-note" style="text-align:center">الكود صالح 15 دقيقة.</p>` : ''}
+    </div>` : ''}
     ${!isLogin && google ? `<label class="agree-check">
       <input type="checkbox" id="agree" name="agree" ${state.agreeTicked ? 'checked' : ''} />
       <span>أوافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>، وبايع ومشتري كل معاملة موافقين عليها.</span>
@@ -301,11 +316,21 @@ function authView() {
     <p class="info-note g-note" id="gNote">التسجيل بحساب جوجل بس. فعّل حسابك من جوجل الأول، وبعدين اضغط الزرار.</p>
     <div id="gbtn" class="gbtn ${state.agreeTicked ? '' : 'locked'}"></div>
     <div class="actions"><button class="btn" type="button" data-auth="login">عندي حساب بالفعل · دخول</button></div>` : ''}
-    ${!isLogin && google ? '' : `<form id="authForm">
+    ${(!isLogin && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') ? '' : `<form id="authForm">
       ${isLogin
         ? `<div class="field">
-        <label for="name">رقم الموبايل أو الاسم</label>
+        <label for="name">الإيميل أو الرقم أو الاسم</label>
         <input id="name" name="name" autocomplete="username" required />
+      </div>`
+        : state.emailSignup
+        ? `<div class="field">
+        <label for="email">الإيميل</label>
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="name@gmail.com" dir="ltr" required />
+        <p class="info-note">هيبعتلك كود تفعيل على الإيميل ده، والحساب مش هيتفتح غير لما تكتب الكود.</p>
+      </div>
+      <div class="field">
+        <label for="name">اسمك في اللعبة (اختياري)</label>
+        <input id="name" name="name" autocomplete="nickname" placeholder="لو سيبته فاضي هنسميك بإيميلك" />
       </div>`
         : `<div class="field">
         <label for="phone">رقم الموبايل</label>
@@ -1340,6 +1365,7 @@ async function boot() {
   try {
     const cfg = await api('/api/config');
     state.googleClientId = cfg.googleClientId || null;
+    state.emailSignup = !!cfg.emailSignup;
   } catch { state.googleClientId = null; }
   try {
     const me = await api('/api/me');
@@ -1479,6 +1505,26 @@ app.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;
 
+  if (target.dataset.resendCode) {
+    state.busy = true; state.error = '';
+    render();
+    try {
+      await api('/api/signup/resend', { method: 'POST', body: { email: state.signupEmail } });
+      state.busy = false;
+      toast('بعتنا كود جديد.');
+      render();
+    } catch (error) {
+      state.busy = false;
+      state.error = error.message;
+      render();
+    }
+    return;
+  }
+  if (target.dataset.signupEdit) {
+    state.signupStage = 'form';
+    state.error = '';
+    return render();
+  }
   if (target.dataset.agree) {
     try {
       const { agreedAt } = await api('/api/agree', { method: 'POST' });
@@ -1731,10 +1777,37 @@ app.addEventListener('submit', async (event) => {
   const form = event.target;
   state.error = '';
 
+  if (form.id === 'codeForm') {
+    const code = form.code.value.trim();
+    state.busy = true; state.error = '';
+    render();
+    try {
+      await api('/api/signup/verify', { method: 'POST', body: { email: state.signupEmail, code } });
+      const me = await api('/api/me');
+      state.me = me.user;
+      state.feePct = me.feePct;
+      if (me.user?.lang) state.lang = me.user.lang;
+      if (me.user?.theme) state.theme = me.user.theme;
+      state.busy = false; state.signupStage = 'form';
+      applyChrome();
+      await loadAll().catch(() => {});
+      await loadAlerts().catch(() => {});
+      state.view = 'home';
+      render();
+      toast('تم تفعيل حسابك.');
+    } catch (error) {
+      state.busy = false;
+      state.error = error.message;
+      render();
+    }
+    return;
+  }
+
   if (form.id === 'authForm') {
     const name = form.name.value.trim();
     const password = form.password.value;
     const phone = form.phone ? form.phone.value.trim() : '';
+    const email = form.email ? form.email.value.trim() : '';
     const agree = form.agree ? form.agree.checked : false;
     state.agreeTicked = agree;
     if (state.authMode === 'register' && !agree) {
@@ -1744,6 +1817,17 @@ app.addEventListener('submit', async (event) => {
     state.busy = true;
     render();
     try {
+      if (state.authMode === 'register' && state.emailSignup) {
+        const started = await api('/api/signup/start', { method: 'POST', body: { email, name, password, agree } });
+        state.busy = false;
+        state.signupEmail = started.email || email;
+        state.signupStage = 'code';
+        state.codeSent = true;
+        state.error = '';
+        render();
+        toast('بعتنا الكود على الإيميل.');
+        return;
+      }
       const path = state.authMode === 'login' ? '/api/login' : '/api/register';
       const body = state.authMode === 'login' ? { name, password } : { phone, name, password, agree };
       const { user } = await api(path, { method: 'POST', body });
