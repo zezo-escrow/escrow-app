@@ -248,6 +248,7 @@ function menuRow(go, icon, title, sub) {
 
 function authView() {
   const isLogin = state.authMode === 'login';
+  const google = state.googleClientId;
   return `<div class="auth">
     <h1>Sro Market</h1>
     <p class="muted" style="text-align:center">سجل حسابك عشان تنشر إعلانك، وتتابع معاملاتك، وتكلم البايع والمشتري والوسيط في نفس الأوردر.</p>
@@ -256,19 +257,35 @@ function authView() {
       <button class="${isLogin ? '' : 'on'}" data-auth="register">حساب جديد</button>
     </div>
     <form id="authForm">
-      <div class="field">
-        <label for="name">الاسم أو النك</label>
+      ${isLogin
+        ? `<div class="field">
+        <label for="name">رقم الموبايل أو الاسم</label>
         <input id="name" name="name" autocomplete="username" required />
+      </div>`
+        : `<div class="field">
+        <label for="phone">رقم الموبايل</label>
+        <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx" required />
       </div>
+      <div class="field">
+        <label for="name">اسمك في اللعبة (اختياري)</label>
+        <input id="name" name="name" autocomplete="nickname" placeholder="لو سيبته فاضي هنسميك بلاعب وآخر 4 أرقام" />
+      </div>`}
       <div class="field">
         <label for="password">الباسورد</label>
         <input id="password" name="password" type="password" autocomplete="${isLogin ? 'current-password' : 'new-password'}" required />
       </div>
+      ${isLogin ? '' : `<label class="agree-check">
+        <input type="checkbox" id="agree" name="agree" ${state.agreeTicked ? 'checked' : ''} />
+        <span>أوافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>، وبايع ومشتري كل معاملة موافقين عليها.</span>
+      </label>`}
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
       <div class="actions">
         <button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>${isLogin ? 'دخول' : 'إنشاء الحساب'}</button>
       </div>
     </form>
+    ${google ? `<div class="or-line"><span>أو</span></div>
+    <div id="gbtn" class="gbtn"></div>
+    <p class="info-note" style="text-align:center">بضغطك على تسجيل الدخول بجوجل انت موافق على اتفاقية الاستخدام.</p>` : ''}
     <p class="muted">أول حساب بيتعمل بيبقى الوسيط المسؤول عن التطبيق.</p>
     <div class="actions"><button class="btn" data-go="home">رجوع للسوق</button></div>
   </div>`;
@@ -487,6 +504,42 @@ function serversView() {
         </div>`}`;
 }
 
+function agreementView() {
+  const fee = state.feePct || 5;
+  return `${header()}${chips()}
+    <h2>اتفاقية الاستخدام</h2>
+    <p>استخدامك لـ Sro Market معناه إنك موافق على الاتفاقية دي. البايع والمشتري في أي معاملة بيتسجل إنهم موافقين عليها، ومحدش بيقدر يفتح أوردر ولا يوافق على طلب غير لما يكون موافق عليها.</p>
+
+    <h3>١. دور التطبيق</h3>
+    <p>التطبيق وسيط بس: بيقفل السلك عند الوسيط والفلوس عند الوسيط، ومحدش بيستلم حقه غير لما الطرف التاني يخلّص. الوسيط مش مالك للسلك ومش طرف في البيع والشراء.</p>
+
+    <h3>٢. موافقة البايع والمشتري</h3>
+    <p>أي معاملة بتحصل جوه التطبيق، البايع والمشتري الاتنين موافقين على الاتفاقية دي وعلى الكمية والسعر اللي في الأوردر. الموافقة بتتسجل على الأوردر نفسه، والطرفين بيشوفوا إن التاني وافق.</p>
+
+    <h3>٣. التعامل بره الوسيط أو بره التطبيق</h3>
+    <p><b>أي معاملة بتتم خارج الوسيط أو خارج التطبيق، احنا غير مسؤولين عنها نهائيًا.</b> لو حوّلت فلوس أو سلّمت سلك لواحد بره الأوردر، أو اتفقتوا على حاجة في الخاص، التطبيق مش بيضمن حاجة منها ومش مسؤول عن أي خسارة تحصل فيها.</p>
+
+    <h3>٤. العمولة</h3>
+    <p>العمولة ${fee} بالميّة وبتتخصم من اللي بيستلم الفلوس، وبتتحسب وقت فتح الأوردر وبتفضل ثابتة عليه.</p>
+
+    <h3>٥. ترتيب الأوردر</h3>
+    <p>طلب جديد ← السلك محجوز ← الدفع اتأكد ← تم التسليم. الوسيط هو اللي بيحرك الخطوات، والكود اللي في الأوردر هو اللي بيتقال في الشات.</p>
+
+    <h3>٦. الإلغاء</h3>
+    <p>لو الأوردر اتلغى قبل التسليم، السلك يرجع للبايع والفلوس ترجع للمشتري.</p>
+
+    <h3>٧. الحساب والبيانات</h3>
+    <p>انت مسؤول عن رقم الموبايل والباسورد بتوعك وعن أي كلام تكتبه في الشات. بيانات الاستلام (فودافون كاش أو بينانس) بيشوفها الوسيط المسؤول بس، عشان يحوّل الفلوس.</p>
+
+    <h3>٨. المخالفات</h3>
+    <p>أي مخالفة أو حظر جوه اللعبة مسؤولية اللاعب نفسه، والتطبيق مش مسؤول عنها. وأي محاولة نصب أو تحايل بتعرّض الحساب للإيقاف.</p>
+
+    <p class="info-note">الكلام ده مكتوب بلغة بسيطة عشان يكون واضح لكل الناس، ومش استشارة قانونية.</p>
+    <div class="actions">
+      <button class="btn primary" data-go="home">فهمت، رجوع للسوق</button>
+    </div>`;
+}
+
 function howView() {
   return `${header()}${chips()}
     <h2>شرح طريقة البيع والشراء</h2>
@@ -549,6 +602,7 @@ function menuView() {
       ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
+      ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
     </div>
   `;
@@ -695,7 +749,7 @@ function newOfferView() {
     <h2>${edit ? 'عدّل الإعلان' : 'أضف إعلان'}</h2>
     <p class="muted">${edit
       ? 'عدّل اللي انت عايزه واحفظ. الكمية اللي هتكتبها هي المتاح دلوقتي زي ما هي. الأوردرات اللي مفتوحة بتحتفظ بالسعر اللي اتفق عليه وقتها.'
-      : 'الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل.'}</p>
+      : 'الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء في كل سيرفر.'}</p>
     ${edit
       ? `<div class="fact-line"><span>النوع</span><b>${esc(kindLabel(edit.kind))}</b></div>`
       : `<div class="seg" id="kindSeg">
@@ -746,7 +800,8 @@ function newOfferView() {
       <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" value="${esc(edit ? edit.contact || '' : '')}" required /></div>
       <div class="field"><label for="note">ملاحظة (اختياري)</label><textarea id="note" name="note" rows="2">${esc(edit ? edit.note || '' : '')}</textarea></div>
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
-      <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>${edit ? 'احفظ التعديل' : 'انشر الإعلان'}</button></div>
+      <p class="error" id="limitNote" hidden>عندك إعلان من النوع ده على السيرفر ده بالفعل. مسموح بإعلان واحد بيع وواحد شراء في كل سيرفر.</p>
+      <div class="actions"><button class="btn primary" type="submit" id="offerSubmit" ${state.busy ? 'disabled' : ''}>${edit ? 'احفظ التعديل' : 'انشر الإعلان'}</button></div>
       ${edit ? '<div class="actions"><button class="btn ghost" type="button" data-cancel-edit="1">إلغاء التعديل</button></div>' : ''}
     </form>`;
 }
@@ -919,6 +974,13 @@ function myOrdersView() {
   `;
 }
 
+function agreementState(order) {
+  const s = order.agreement || {};
+  if (s.seller && s.buyer) return 'البايع والمشتري موافقين';
+  const missing = [!s.seller ? 'البايع' : '', !s.buyer ? 'المشتري' : ''].filter(Boolean).join(' و');
+  return `لسه ${missing} موافقش عليها`;
+}
+
 function orderView() {
   const order = state.order;
   if (!order) return `${header()}<p class="muted">اختار أوردر الأول.</p>`;
@@ -948,7 +1010,10 @@ function orderView() {
       <div><dt>البايع</dt><dd class="party">${order.seller.photoUrl ? `<img class="mini-avatar" src="${esc(order.seller.photoUrl)}" alt="" />` : ''}${esc(order.seller.name)}${mine(order.seller.id) ? ' (انت)' : ''}</dd></div>
       <div><dt>المشتري</dt><dd class="party">${order.buyer.photoUrl ? `<img class="mini-avatar" src="${esc(order.buyer.photoUrl)}" alt="" />` : ''}${esc(order.buyer.name)}${mine(order.buyer.id) ? ' (انت)' : ''}</dd></div>
       <div><dt>الوسيط</dt><dd class="party">${order.middle.photoUrl ? `<img class="mini-avatar" src="${esc(order.middle.photoUrl)}" alt="" />` : ''}${esc(order.middle.name)}${isMiddle ? ' (انت)' : ''}</dd></div>
+      <div><dt>اتفاقية الاستخدام</dt><dd>${agreementState(order)}</dd></div>
     </dl>
+    ${!state.me?.agreedAt ? `<div class="note">انت لسه موافقتش على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>.
+      <div class="actions"><button class="btn primary" data-agree="1">أوافق على الاتفاقية</button></div></div>` : ''}
     ${next && isMiddle ? `<div class="actions"><button class="btn primary" data-status="${next}">${NEXT_LABEL[next]}</button></div>` : ''}
     ${next && !isMiddle ? '<p class="muted">الوسيط هو اللي بيحرك الخطوات.</p>' : ''}
     ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${moneyIn(order.fee, order.currency)} وصافي البايع ${moneyIn(order.netToSeller, order.currency)}.</p>` : ''}
@@ -981,6 +1046,7 @@ function render() {
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
     app.innerHTML = authView();
     applyI18nDom(app);
+    mountGoogle();
     return;
   }
   const views = {
@@ -992,6 +1058,7 @@ function render() {
     account: accountView,
     settings: settingsView,
     terms: termsView,
+    agreement: agreementView,
     support: supportView,
     new: newOfferView,
     offer: offerView,
@@ -1003,6 +1070,7 @@ function render() {
   const withTabs = TAB_VIEWS.includes(state.view);
   app.innerHTML = `${body}${tabbar()}`;
   applyI18nDom(app);
+  mountGoogle();
   if (state.view === 'order') {
     const box = document.getElementById('messages');
     if (box) box.scrollTop = box.scrollHeight;
@@ -1010,6 +1078,7 @@ function render() {
   if (state.view === 'new') {
     attachPhoto();
     attachAmountGuard();
+    attachOfferLimit();
     if (!state.payments || !state.payments.length) state.payments = ['vodafone', 'binance'];
   }
   if (state.view === 'account') attachAvatar();
@@ -1050,6 +1119,33 @@ function attachAmountGuard() {
   box.addEventListener('blur', check);
   box.dataset.valid = '1';
   window.__amountOk = check;
+}
+
+function attachOfferLimit() {
+  const note = document.getElementById('limitNote');
+  const submit = document.getElementById('offerSubmit');
+  const serverBox = document.getElementById('server');
+  if (!note || !submit || !serverBox) return;
+  const edit = state.editing || null;
+  const kindOf = () => {
+    if (edit) return edit.kind;
+    const on = document.querySelector('#kindSeg button.on');
+    return on ? on.dataset.kind : 'sell';
+  };
+  const check = () => {
+    const server = String(serverBox.value || '').trim().toLowerCase();
+    const kind = kindOf();
+    const clash = (state.offers || []).some((o) => o.ownerId === state.me?.id
+      && String(o.server || '').trim().toLowerCase() === server
+      && o.kind === kind
+      && (!edit || o.id !== edit.id));
+    note.hidden = !clash;
+    submit.disabled = clash;
+  };
+  serverBox.addEventListener('change', check);
+  serverBox.addEventListener('input', check);
+  document.querySelectorAll('#kindSeg button').forEach((b) => b.addEventListener('click', () => setTimeout(check, 0)));
+  check();
 }
 
 function attachAvatar() {
@@ -1155,7 +1251,51 @@ async function loadRequests() {
   }
 }
 
+function mountGoogle() {
+  if (!state.googleClientId || state.view !== 'auth') return;
+  const host = document.getElementById('gbtn');
+  if (!host) return;
+  const draw = () => {
+    if (!window.google || !window.google.accounts || !host.isConnected) return;
+    window.google.accounts.id.initialize({
+      client_id: state.googleClientId,
+      callback: async (resp) => {
+        try {
+          await api('/api/auth/google', { method: 'POST', body: { credential: resp.credential } });
+          const me = await api('/api/me');
+          state.me = me.user;
+          state.feePct = me.feePct;
+          if (me.user?.lang) state.lang = me.user.lang;
+          if (me.user?.theme) state.theme = me.user.theme;
+          applyChrome();
+          await loadAll().catch(() => {});
+          await loadRequests().catch(() => {});
+          await loadAlerts().catch(() => {});
+          state.view = 'home';
+          render();
+        } catch (error) {
+          state.error = error.message;
+          render();
+        }
+      },
+    });
+    window.google.accounts.id.renderButton(host, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', locale: 'ar', width: 300 });
+  };
+  if (window.google && window.google.accounts) return draw();
+  if (document.getElementById('gsi-script')) return;
+  const script = document.createElement('script');
+  script.id = 'gsi-script';
+  script.src = 'https://accounts.google.com/gsi/client';
+  script.async = true;
+  script.onload = draw;
+  document.head.appendChild(script);
+}
+
 async function boot() {
+  try {
+    const cfg = await api('/api/config');
+    state.googleClientId = cfg.googleClientId || null;
+  } catch { state.googleClientId = null; }
   try {
     const me = await api('/api/me');
     state.me = me.user;
@@ -1286,6 +1426,15 @@ app.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;
 
+  if (target.dataset.agree) {
+    try {
+      const { agreedAt } = await api('/api/agree', { method: 'POST' });
+      if (state.me) state.me.agreedAt = agreedAt;
+      toast('تم تسجيل موافقتك على الاتفاقية.');
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
   if (target.dataset.go) return go(target.dataset.go);
   if (target.dataset.back) {
     if (state.view === 'support' && state.supportUser) {
@@ -1532,11 +1681,19 @@ app.addEventListener('submit', async (event) => {
   if (form.id === 'authForm') {
     const name = form.name.value.trim();
     const password = form.password.value;
+    const phone = form.phone ? form.phone.value.trim() : '';
+    const agree = form.agree ? form.agree.checked : false;
+    state.agreeTicked = agree;
+    if (state.authMode === 'register' && !agree) {
+      state.error = 'لازم توافق على اتفاقية الاستخدام عشان تعمل حساب.';
+      return render();
+    }
     state.busy = true;
     render();
     try {
       const path = state.authMode === 'login' ? '/api/login' : '/api/register';
-      const { user } = await api(path, { method: 'POST', body: { name, password } });
+      const body = state.authMode === 'login' ? { name, password } : { phone, name, password, agree };
+      const { user } = await api(path, { method: 'POST', body });
       const me = await api('/api/me');
       state.me = me.user;
       state.feePct = me.feePct;
