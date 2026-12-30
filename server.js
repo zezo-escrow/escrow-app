@@ -504,6 +504,49 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { offer: offerView(row, user) });
   }
 
+  if (offerMatch && (method === 'PUT' || method === 'PATCH')) {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const id = Number(offerMatch[1]);
+    const row = await prep('SELECT * FROM offers WHERE id = ?').get(id);
+    if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
+    if (row.user_id !== user.id && user.role !== 'middle') return json(res, 403, { error: 'الإعلان ده مش بتاعك.' });
+    const body = await readBody(req);
+    const server = String(body.server == null ? row.server : body.server).trim().slice(0, 40);
+    const amount = Math.round(Number(body.amount == null ? row.amount : body.amount));
+    const price = Math.round(Number(body.price == null ? row.price : body.price));
+    const contact = String(body.contact == null ? row.contact : body.contact).trim().slice(0, 80);
+    const note = String(body.note == null ? (row.note || '') : body.note).trim().slice(0, 300);
+    const PAY_METHODS = ['vodafone', 'binance'];
+    const payments = (Array.isArray(body.payments) ? body.payments : String(row.payments || '').split(','))
+      .map((m) => String(m))
+      .filter((m) => PAY_METHODS.includes(m));
+    if (!payments.length) return json(res, 400, { error: 'اختار طريقة دفع واحدة على الأقل.' });
+    if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
+    if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price <= 0) return json(res, 400, { error: 'الكمية والسعر لازم يكونوا أرقام أكبر من صفر.' });
+    const sold = Number((await prep("SELECT COALESCE(SUM(amount),0) AS n FROM orders WHERE offer_id = ? AND status <> 'canceled'").get(id)).n);
+    if (amount < sold) return json(res, 400, { error: `في أوردرات محجوزة ${sold} سلك، الكمية مش تنفع تقل عن كده.` });
+    const vodafone = String(body.vodafone == null ? (row.vodafone || '') : body.vodafone).trim().slice(0, 40);
+    const binance = String(body.binance == null ? (row.binance || '') : body.binance).trim().slice(0, 60);
+    if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
+    if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
+    let photoName = row.photo;
+    if (body.removePhoto) photoName = null;
+    const photo = typeof body.photo === 'string' ? body.photo : '';
+    if (photo) {
+      const match = photo.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) return json(res, 400, { error: 'الصورة مش مقروءة، جرب صورة تانية.' });
+      const buffer = Buffer.from(match[2], 'base64');
+      if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
+      photoName = `data:image/${match[1]};base64,${match[2]}`;
+    }
+    await prep(`UPDATE offers SET server = ?, amount = ?, price = ?, contact = ?, note = ?, photo = ?, remaining = ?, payments = ?, vodafone = ?, binance = ? WHERE id = ?`)
+      .run(server, amount, price, contact, note, photoName, amount - sold, payments.join(','),
+        payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, id);
+    const fresh = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(id);
+    return json(res, 200, { offer: offerView(fresh, user) });
+  }
+
   if (pathname === '/api/requests' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const select = `
