@@ -482,3 +482,43 @@ button.btn.danger:hover { background: #241a1a; }
 .fact-line { display: flex; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--hairline); }
 .fact-line:last-child { border-bottom: 0; }
 .fact-line span { color: var(--ink-2); font-size: 14px; }
+
+/* شرائط التنبيه: تباين عالي وواضح */
+.strip, .alert-card { color: #fff; }
+.alert-card {
+  background: #2b1a19;
+  border: 1px solid #6f3a35;
+  padding: 14px 16px;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.alert-card .alert-text { color: #ffffff; font-weight: 700; font-size: 15px; line-height: 1.5; }
+.alert-card .alert-dot { width: 10px; height: 10px; background: #ff6b63; box-shadow: 0 0 0 4px rgba(244, 81, 74, 0.18); }
+.alert-card .alert-cta {
+  color: #ffffff;
+  background: var(--teal);
+  border-radius: 999px;
+  padding: 7px 16px;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.strip {
+  background: #1f262f;
+  border: 1px solid #3c4653;
+  padding: 14px 16px;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.strip > span:first-child { color: #ffffff; font-weight: 700; }
+.strip .strip-cta {
+  color: #ffffff;
+  background: var(--teal);
+  border-radius: 999px;
+  padding: 7px 16px;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
