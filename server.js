@@ -1093,10 +1093,21 @@ async function handleApi(req, res, pathname) {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const row = await prep(`${orderSelect} WHERE o.id = ?`).get(Number(orderMatch[1]));
     if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
-    const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id);
+    const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id) || user.role === 'middle';
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     if (row.middle_id === user.id && !row.middle_seen) await prep('UPDATE orders SET middle_seen = 1 WHERE id = ?').run(row.id);
     return json(res, 200, { order: orderView(row, user) });
+  }
+
+  const takeMatch = pathname.match(/^\/api\/orders\/(\d+)\/take$/);
+  if (takeMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'المسؤول بس هو اللي بيستلم الأوردر.' });
+    const row = await prep('SELECT * FROM orders WHERE id = ?').get(Number(takeMatch[1]));
+    if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
+    await prep('UPDATE orders SET middle_id = ?, middle_seen = 1 WHERE id = ?').run(user.id, row.id);
+    const updated = await prep(`${orderSelect} WHERE o.id = ?`).get(row.id);
+    return json(res, 200, { order: orderView(updated, user) });
   }
 
   const statusMatch = pathname.match(/^\/api\/orders\/(\d+)\/status$/);
@@ -1106,9 +1117,9 @@ async function handleApi(req, res, pathname) {
     const target = String(body.status || '');
     const row = await prep('SELECT * FROM orders WHERE id = ?').get(Number(statusMatch[1]));
     if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
-    const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id);
+    const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id) || user.role === 'middle';
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
-    const isMiddle = row.middle_id === user.id;
+    const isMiddle = user.role === 'middle';
     if (target === 'canceled') {
       if (row.status === 'done') return json(res, 400, { error: 'الأوردر خلص، مش ينفع يتلغي.' });
       if (!isMiddle && row.status !== 'requested') return json(res, 400, { error: 'بعد حجز السلك، الوسيط بس اللي يلغي.' });
@@ -1131,7 +1142,7 @@ async function handleApi(req, res, pathname) {
     const orderId = Number(messagesMatch[1]);
     const row = await prep('SELECT * FROM orders WHERE id = ?').get(orderId);
     if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
-    if (![row.seller_id, row.buyer_id, row.middle_id].includes(user.id)) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
+    if (![row.seller_id, row.buyer_id, row.middle_id].includes(user.id) && user.role !== 'middle') return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     if (method === 'GET') {
       const since = Number(new URL(req.url, 'http://x').searchParams.get('since') || 0);
       const rows = await prep(`
@@ -1260,6 +1271,26 @@ async function handleApi(req, res, pathname) {
         note: r.admin_note || '',
       })),
     });
+  }
+
+  if (pathname === '/api/admin/users/role' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'الصلاحيات بيظبطها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const id = Number(body.userId || 0);
+    const nextRole = body.role === 'middle' ? 'middle' : 'user';
+    const target = await prep('SELECT id, name, role, deleted_at FROM users WHERE id = ?').get(id);
+    if (!target || target.deleted_at) return json(res, 404, { error: 'الحساب مش موجود.' });
+    if (nextRole === 'middle') {
+      if (target.role !== 'middle') await prep("UPDATE users SET role = 'middle' WHERE id = ?").run(id);
+      return json(res, 200, { ok: true, role: 'middle' });
+    }
+    if (target.role !== 'middle') return json(res, 200, { ok: true, role: 'user' });
+    if (id === user.id) return json(res, 400, { error: 'مش ممكن تشيل صلاحية المسؤول من نفسك.' });
+    const middles = Number((await prep("SELECT COUNT(*) AS n FROM users WHERE role = 'middle' AND deleted_at IS NULL").get()).n);
+    if (middles <= 1) return json(res, 400, { error: 'لازم يفضل مسؤول واحد على الأقل.' });
+    await prep("UPDATE users SET role = 'user' WHERE id = ?").run(id);
+    return json(res, 200, { ok: true, role: 'user' });
   }
 
   if (pathname === '/api/admin/users/delete' && method === 'POST') {
