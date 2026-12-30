@@ -24,3 +24,9 @@ The filesystem must persist, or the database resets (Render free web services ar
 ## Deploy notes
 - Fly.io: needs a card on file for the recurring free allowance; attach a volume at /data.
 - Render free: no card, but the disk is ephemeral and free Postgres expires after 30 days.
+
+## النسخة المنشورة
+
+- الرابط: https://escrow-app-gtdb.onrender.com
+- استضافة Render على الخطة المجانية: الخدمة بتنام بعد 15 دقيقة بدون استخدام (أول فتح بعد النوم بياخد حوالي دقيقة)، ومفيش قرص دائم، فأي إعادة نشر أو restart بترجع قاعدة البيانات فاضية.
+- أول حساب بيتسجل في التطبيق بيبقى الوسيط المسؤول.
