@@ -463,3 +463,22 @@ button.btn.danger:hover { background: #241a1a; }
 .fab.center span { display: none; }
 .fab.center svg { width: 24px; height: 24px; }
 .tabbar { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+
+/* صفحة حسابي */
+.profile-card {
+  display: flex; align-items: center; gap: 14px;
+  padding: 16px; margin-bottom: 12px;
+  background: var(--card); border: 1px solid var(--hairline); border-radius: 16px;
+}
+.avatar.lg { width: 56px; height: 56px; font-size: 24px; }
+.profile-meta { display: flex; flex-direction: column; gap: 6px; }
+.profile-meta strong { font-size: 18px; }
+.profile-badge {
+  align-self: flex-start; font-size: 12px; font-weight: 600;
+  color: var(--teal); background: rgba(244, 81, 74, 0.12);
+  border-radius: 999px; padding: 3px 10px;
+}
+.facts-card { padding: 4px 14px; }
+.fact-line { display: flex; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--hairline); }
+.fact-line:last-child { border-bottom: 0; }
+.fact-line span { color: var(--ink-2); font-size: 14px; }
