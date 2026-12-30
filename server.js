@@ -102,6 +102,9 @@ const checkPassword = (password, stored) => {
   return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
 };
 
+// السيرفرات المسموح بها. فاضية لحد ما تتحط أسماء السيرفرات.
+const SERVERS = [];
+
 const STATUS = ['requested', 'silk', 'paid', 'done', 'canceled'];
 const nextStatus = { requested: 'silk', silk: 'paid', paid: 'done' };
 
@@ -130,7 +133,7 @@ function seedDemoOffers() {
   );
   for (const r of rows) ins.run(demo.id, r[0], r[1], r[2], r[3], r[4], r[5], null, now(), r[2]);
 }
-seedDemoOffers();
+// seedDemoOffers(); // مفيش إعلانات تجريبية، القائمة بتفضل فاضية لحد ما ينزل إعلان
 
 function json(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -317,6 +320,10 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/servers' && method === 'GET') {
+    return json(res, 200, { servers: SERVERS });
+  }
+
   if (pathname === '/api/offers' && method === 'GET') {
     const rows = db.prepare(`
       SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id
@@ -335,6 +342,7 @@ async function handleApi(req, res, pathname) {
     const contact = String(body.contact || '').trim().slice(0, 80);
     const note = String(body.note || '').trim().slice(0, 300);
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
+    if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
     if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price <= 0) return json(res, 400, { error: 'الكمية والسعر لازم يكونوا أرقام أكبر من صفر.' });
     let photoName = null;
     const photo = typeof body.photo === 'string' ? body.photo : '';
