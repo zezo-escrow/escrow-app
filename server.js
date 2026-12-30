@@ -274,7 +274,7 @@ function serveStatic(req, res, pathname) {
 }
 
 function offerView(row, viewer) {
-  const canSeeContact = !viewer || viewer.role === 'middle' || row.user_id === viewer.id;
+  const canSeeContact = !!viewer && (viewer.role === 'middle' || row.user_id === viewer.id);
   return {
     id: row.id,
     kind: row.kind,
@@ -489,7 +489,7 @@ async function handleApi(req, res, pathname) {
       .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','),
         payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, unitPrice);
     const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
-    return json(res, 200, { offer: offerView(row) });
+    return json(res, 200, { offer: offerView(row, user) });
   }
 
   const offerMatch = pathname.match(/^\/api\/offers\/(\d+)$/);
