@@ -94,16 +94,52 @@ function tabbar() {
     </button>`).join('')}</nav>`;
 }
 
+// شريط التنقل العلوي اتشال: نفس الأقسام موجودة دايمًا في الشريط السفلي.
 function chips() {
-  return `<nav class="chips" aria-label="تنقل سريع">${TABS.map((tab) => `
-    <button class="chip ${state.view === tab.view ? 'is-active' : ''}" data-go="${tab.view}">${tab.label}</button>`).join('')}</nav>`;
+  return '';
 }
 
+const MENU_ICONS = {
+  heart: '<path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9Z"/>',
+  doc: '<path d="M7 4h7l4 4v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M14 4v4h4M9 13h6M9 17h6"/>',
+  user: '<circle cx="12" cy="9" r="3.2"/><path d="M5 20c1.2-3.4 3.7-5 7-5s5.8 1.6 7 5"/>',
+  wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/>',
+  help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.2 1-1.2 1.9"/><path d="M12 17h.01"/>',
+  star: '<path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8Z"/>',
+  bell: '<path d="M6 9a6 6 0 1 1 12 0c0 4 1.4 5.4 2 6H4c.6-.6 2-2 2-6Z"/><path d="M10 18a2 2 0 0 0 4 0"/>',
+  back: '<path d="M9 5l7 7-7 7"/>',
+};
+
+function menuIcon(name) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MENU_ICONS[name] || ''}</svg>`;
+}
+
+const TAB_VIEWS = ['home', 'how', 'offers', 'servers', 'menu'];
+
 function header() {
-  return `<header>
-    <h1>وساطة السلك</h1>
-    <p class="fact">${state.me ? `مسجل باسم ${esc(state.me.name)}` : '<button class="chip" data-go="auth">دخول / حساب جديد</button>'}</p>
+  const name = state.me?.name || '';
+  const initial = name ? name.trim().charAt(0).toUpperCase() : 'ز';
+  const bell = state.me
+    ? `<button class="iconbtn" data-go="myorders" aria-label="التنبيهات">${menuIcon('bell')}${state.alerts.pending ? `<span class="tab-badge">${state.alerts.pending}</span>` : ''}</button>`
+    : '<span></span>';
+  const backBtn = `<button class="iconbtn" data-back="1" aria-label="رجوع">${menuIcon('back')}</button>`;
+  const left = TAB_VIEWS.includes(state.view) ? bell : backBtn;
+  return `<header class="topbar">
+    ${left}
+    <span class="brand">وساطة السلك</span>
+    <div class="who">
+      ${state.me ? `<span class="who-name">${esc(name)}</span><span class="avatar">${esc(initial)}</span>` : '<button class="chip" data-go="auth">دخول / حساب جديد</button>'}
+    </div>
   </header>`;
+}
+
+function menuRow(go, icon, title, sub) {
+  return `<button class="row-item" data-go="${go}">
+    <span class="row-icon">${menuIcon(icon)}</span>
+    <span class="row-body"><span class="row-title">${title}</span><span class="row-sub">${esc(sub || '')}</span></span>
+    <span class="row-chevron">‹</span>
+  </button>`;
 }
 
 function authView() {
@@ -201,7 +237,7 @@ function searchBlock() {
 }
 
 function fab() {
-  return `<button class="fab" data-go="new" aria-label="أضف إعلان">
+  return `<button class="fab center" data-go="new" aria-label="أضف إعلان">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     <span>أضف إعلان</span>
   </button>`;
@@ -217,11 +253,11 @@ function homeView() {
     </button>` : ''}
     <h2 class="sr-title">السوق</h2>
     ${searchBlock()}
-    <div id="listBlock">${listBlock()}</div>
     ${open.length ? `<button class="strip" data-go="orders">
         <span>عندك ${open.length} أوردر مفتوح</span>
         <span class="strip-cta">تابع</span>
       </button>` : ''}
+    <div id="listBlock">${listBlock()}</div>
     ${fab()}`;
 }
 
@@ -305,12 +341,29 @@ function howView() {
 function menuView() {
   const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled').length;
   return `${header()}${chips()}
-    <h2>القائمة</h2>
-    <button class="card" data-go="myorders"><span class="row"><span class="title">أوردراتي</span><span class="status">${open ? `${open} نشط` : 'مفيش نشط'}</span></span><span class="meta">النشطة واللي تمت، وإعلاناتك اللي لسه مجاش عليها طلب</span></button>
-    <button class="card" data-go="account"><span class="row"><span class="title">حسابي</span><span class="status">${esc(state.me?.name || '')}</span></span><span class="meta">بياناتك وتسجيل الخروج</span></button>
-    <button class="card" data-go="settings"><span class="row"><span class="title">إعدادات التطبيق</span><span class="status">عمولة ${state.feePct} بالميّة</span></span><span class="meta">العمولة والمعاملات</span></button>
-    <button class="card" data-go="terms"><span class="row"><span class="title">الشروط والأحكام</span><span class="status">مسودة</span></span><span class="meta">نص مبدئي للمراجعة</span></button>
-    <button class="card" data-go="support"><span class="row"><span class="title">التواصل مع الدعم</span><span class="status">لسه</span></span><span class="meta">قناة الدعم هتتضاف</span></button>`;
+    <div class="tiles">
+      <button class="tile" data-soon="المفضلة">${menuIcon('heart')}<span>المفضلة</span></button>
+      <button class="tile" data-go="myorders">${menuIcon('doc')}<span>طلباتي${open ? ` · ${open}` : ''}</span></button>
+    </div>
+    <div class="rows">
+      ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
+      ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلانات بدون طلب')}
+      ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
+      ${menuRow('support', 'help', 'المساعدة والدعم', 'قناة الدعم هتتضاف')}
+    </div>
+    <div class="rows">
+      <button class="row-item" data-soon="محفظتي">
+        <span class="row-icon">${menuIcon('wallet')}</span>
+        <span class="row-body"><span class="row-title">محفظتي</span><span class="row-sub">عرض رصيدك</span></span>
+        <span class="row-chevron">‹</span>
+      </button>
+      <button class="row-item" data-soon="التقييمات">
+        <span class="row-icon">${menuIcon('star')}</span>
+        <span class="row-body"><span class="row-title">التقييمات</span><span class="row-sub">قيّم الوسيط بعد ما تخلص</span></span>
+        <span class="row-chevron">‹</span>
+      </button>
+      ${menuRow('terms', 'doc', 'الشروط والأحكام', 'نص مبدئي للمراجعة')}
+    </div>`;
 }
 
 function accountView() {
@@ -576,8 +629,8 @@ function render() {
     order: orderView,
   };
   const body = (views[state.view] || homeView)();
-  const withTabs = ['home', 'how', 'offers', 'servers', 'menu'].includes(state.view);
-  app.innerHTML = withTabs ? `${body}${tabbar()}` : `<div style="margin-bottom:8px"><button class="btn" data-back="1">رجوع</button></div>${body}${tabbar()}`;
+  const withTabs = TAB_VIEWS.includes(state.view);
+  app.innerHTML = `${body}${tabbar()}`;
   if (state.view === 'order') {
     const box = document.getElementById('messages');
     if (box) box.scrollTop = box.scrollHeight;
@@ -701,6 +754,9 @@ function go(view) {
     render();
     return;
   }
+  if (view !== state.view) {
+    state.history = (state.history || []).concat(state.view).slice(-20);
+  }
   state.view = view;
   state.error = '';
   stopPolling();
@@ -752,7 +808,10 @@ app.addEventListener('click', async (event) => {
   if (!target) return;
 
   if (target.dataset.go) return go(target.dataset.go);
-  if (target.dataset.back) return go('home');
+  if (target.dataset.back) {
+    const prev = (state.history || []).pop();
+    return go(prev && prev !== state.view ? prev : 'home');
+  }
   if (target.dataset.auth) {
     state.authMode = target.dataset.auth;
     state.error = '';
@@ -825,6 +884,10 @@ app.addEventListener('click', async (event) => {
       state.error = error.message;
       render();
     }
+    return;
+  }
+  if (target.dataset.soon) {
+    toast(`${target.dataset.soon} هتتضاف قريب.`);
     return;
   }
   if (target.dataset.deleteOffer) {
