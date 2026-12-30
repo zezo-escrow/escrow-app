@@ -801,3 +801,6 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   border: 1px solid var(--hairline); background: var(--sand); color: var(--ink);
 }
 .admin-inline-actions { display: flex; gap: 6px; }
+
+.danger-box { border: 1px solid var(--red); border-radius: 12px; padding: 10px; }
+.danger-note { margin: 0; font-size: 12px; line-height: 1.7; color: var(--ink-2); }
