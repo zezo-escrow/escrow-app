@@ -135,11 +135,14 @@ button.btn:disabled { opacity: 0.5; cursor: default; }
   padding: 10px;
   border: 1px solid var(--hairline);
   border-radius: 10px;
-  background: #fff;
+  background: rgba(255,255,255,.04);
+  color: var(--ink-2);
   font: inherit;
   cursor: pointer;
 }
-.seg button.on { border-color: var(--teal); font-weight: 600; background: #f2f8f6; }
+.seg button.on { border-color: var(--teal); font-weight: 700; background: rgba(244,81,74,.12); color: var(--ink); }
+[data-theme="light"] .seg button { background: #fff; color: #4b545e; }
+[data-theme="light"] .seg button.on { background: #fdece9; color: #1c1f24; }
 
 .error { color: var(--red); font-size: 13px; margin: 8px 0 0; }
 .note {
@@ -683,9 +686,17 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   font-size: 12.5px; line-height: 1.8; color: var(--ink-2);
 }
 .agree-check input[type="checkbox"] {
-  width: 18px; height: 18px; margin: 2px 0 0; flex: none;
-  accent-color: var(--teal);
+  width: 20px; height: 20px; margin: 1px 0 0; flex: none;
+  appearance: none; -webkit-appearance: none;
+  border: 1.5px solid rgba(255,255,255,.28); border-radius: 6px;
+  background: rgba(255,255,255,.04); cursor: pointer; position: relative;
 }
+.agree-check input[type="checkbox"]:checked { border-color: var(--teal); background: rgba(244,81,74,.18); }
+.agree-check input[type="checkbox"]:checked::after {
+  content: "✓"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--teal); font-size: 13px; font-weight: 800;
+}
+[data-theme="light"] .agree-check input[type="checkbox"] { border-color: rgba(0,0,0,.25); background: #fff; }
 .linklike {
   background: none; border: 0; padding: 0; font: inherit; cursor: pointer;
   color: var(--teal); text-decoration: underline;
