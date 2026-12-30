@@ -10,6 +10,8 @@ const state = {
   order: null,
   messages: [],
   sendingChat: false,
+  orderMethod: null,
+  currency: 'all',
   selectedOffer: null,
   query: '',
   kind: 'all',
@@ -45,6 +47,13 @@ let pollTimer = null;
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang === 'ar' ? 'ج.م' : 'EGP'}`;
 const PAY_LABEL = { vodafone: 'فودافون كاش', binance: 'بينانس' };
+const CUR_OF = { vodafone: 'EGP', binance: 'USD' };
+const moneyIn = (value, cur) => {
+  const n = Number(value) || 0;
+  if (cur === 'USD') return `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  return `${n.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${state.lang === 'ar' ? 'ج.م' : 'EGP'}`;
+};
+const unitFor = (offer, cur) => (cur === 'USD' ? Number(offer.unitPriceUsd || 0) : unitOf(offer));
 const payBadges = (list) => (list && list.length
   ? `<div class="pay-badges">${list.map((m) => `<span class="pay-badge">${PAY_LABEL[m] || m}</span>`).join('')}</div>`
   : '');
@@ -271,6 +280,17 @@ function thumb(offer) {
     : `<span class="thumb ph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m5 17 5-4 3 2 3-3 3 3"/></svg></span>`;
 }
 
+function orderCur(offer) {
+  const methods = offer.payments || [];
+  const pick = state.orderMethod && methods.includes(state.orderMethod) ? state.orderMethod : (methods[0] || 'vodafone');
+  return CUR_OF[pick] || 'EGP';
+}
+
+function orderMethod(offer) {
+  const methods = offer.payments || [];
+  return state.orderMethod && methods.includes(state.orderMethod) ? state.orderMethod : (methods[0] || 'vodafone');
+}
+
 function availableOf(offer) {
   return offer.remaining == null ? offer.amount : offer.remaining;
 }
@@ -292,7 +312,9 @@ function listingCard(offer) {
     ${thumb(offer)}
     <span class="listing-body">
       <span class="listing-amount">${silk(available)}</span>
-      <span class="listing-price">${money(unit)} <span class="per-k">/ 1k</span></span>
+      <span class="listing-price">${(offer.payments || []).length
+        ? (offer.payments || []).map((m) => `<bdi class="price-chunk">${moneyIn(unitFor(offer, CUR_OF[m]), CUR_OF[m])}<span class="per-k"> / 1k</span></bdi>`).join(' <span class="price-sep">·</span> ')
+        : `<bdi class="price-chunk">${money(unit)}<span class="per-k"> / 1k</span></bdi>`}</span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
       ${payBadges(offer.payments)}
       <span class="listing-meta seller-line">${offer.sellerPhoto ? `<img class="mini-avatar" src="${esc(offer.sellerPhoto)}" alt="" />` : ''}${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
@@ -310,6 +332,11 @@ function adsLabel(n) {
 function matches(offer) {
   if (offer.soldOut || availableOf(offer) <= 0) return false;
   if (state.kind !== 'all' && offer.kind !== state.kind) return false;
+  const cur = state.currency || 'all';
+  if (cur !== 'all') {
+    const need = cur === 'USD' ? 'binance' : 'vodafone';
+    if (!(offer.payments || []).includes(need)) return false;
+  }
   if (state.server && offer.server !== state.server) return false;
   const query = state.query.trim().toLowerCase();
   if (!query) return true;
@@ -338,6 +365,9 @@ function searchBlock() {
   return `<div class="search">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
     <input id="searchInput" type="search" placeholder="دور على سيرفر أو سعر أو بايع" value="${esc(state.query)}" />
+  </div>
+  <div class="cur-filter" role="group" aria-label="العملة">
+    ${[['all', 'الكل'], ['EGP', 'بالجنيه'], ['USD', 'بالدولار']].map(([key, label]) => `<button type="button" class="cur-chip ${(state.currency || 'all') === key ? 'on' : ''}" data-cur="${key}">${label}</button>`).join('')}
   </div>`;
 }
 
@@ -491,7 +521,6 @@ function menuView() {
   const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled').length;
   return `${header()}${chips()}
     <div class="tiles">
-      <button class="tile" data-soon="المفضلة">${menuIcon('heart')}<span>المفضلة</span></button>
       <button class="tile" data-go="myorders">${menuIcon('doc')}<span>طلباتي${open ? ` · ${open}` : ''}</span></button>
     </div>
     <div class="rows">
@@ -500,19 +529,7 @@ function menuView() {
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'قناة الدعم هتتضاف')}
     </div>
-    <div class="rows">
-      <button class="row-item" data-soon="محفظتي">
-        <span class="row-icon">${menuIcon('wallet')}</span>
-        <span class="row-body"><span class="row-title">محفظتي</span><span class="row-sub">عرض رصيدك</span></span>
-        <span class="row-chevron">‹</span>
-      </button>
-      <button class="row-item" data-soon="التقييمات">
-        <span class="row-icon">${menuIcon('star')}</span>
-        <span class="row-body"><span class="row-title">التقييمات</span><span class="row-sub">قيّم الوسيط بعد ما تخلص</span></span>
-        <span class="row-chevron">‹</span>
-      </button>
-      ${menuRow('terms', 'doc', 'الشروط والأحكام', 'نص مبدئي للمراجعة')}
-    </div>`;
+  `;
 }
 
 function accountView() {
@@ -678,7 +695,14 @@ function newOfferView() {
         <p class="info-note">مضاعفات 1k بس: 1k، 2k، 3k وهكذا.</p>
         <p class="error" id="amountHint" hidden>الكمية لازم تكون مضاعفات 1k (1000، 2000، 3000...).</p>
       </div>
-      <div class="field"><label for="price">سعر الـ1k، جنيه</label><input id="price" name="price" inputmode="numeric" value="${edit ? unitOf(edit) : ''}" required /></div>
+      <div class="field pay-price" id="priceEgpField" ${(state.payments || []).includes('vodafone') ? '' : 'hidden'}>
+        <label for="price">سعر الـ1k، جنيه</label>
+        <input id="price" name="price" inputmode="numeric" value="${edit ? unitOf(edit) : ''}" />
+      </div>
+      <div class="field pay-price" id="priceUsdField" ${(state.payments || []).includes('binance') ? '' : 'hidden'}>
+        <label for="priceUsd">سعر الـ1k، دولار</label>
+        <input id="priceUsd" name="priceUsd" inputmode="decimal" value="${edit && edit.unitPriceUsd ? edit.unitPriceUsd : ''}" />
+      </div>
       <div class="field">
         <label>طريقة الدفع</label>
         <div class="pay-pick" id="payPick">
@@ -716,7 +740,8 @@ function offerView() {
     <dl class="facts">
       <div><dt>السيرفر</dt><dd>${esc(offer.server)}</dd></div>
       <div><dt>الكمية المتاحة</dt><dd>${silk(available)} (${kOf(available)})</dd></div>
-      <div><dt>سعر الـ1k</dt><dd>${money(unitOf(offer))}</dd></div>
+      ${(offer.payments || []).includes('vodafone') || !(offer.payments || []).length ? `<div><dt>سعر الـ1k (جنيه)</dt><dd>${moneyIn(unitOf(offer), 'EGP')}</dd></div>` : ''}
+      ${(offer.payments || []).includes('binance') ? `<div><dt>سعر الـ1k (دولار)</dt><dd>${moneyIn(offer.unitPriceUsd || 0, 'USD')}</dd></div>` : ''}
       <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>التواصل</dt><dd>${offer.contactHidden ? 'بيظهر بعد موافقة صاحب الإعلان' : esc(offer.contact || '—')}</dd></div>
@@ -746,11 +771,17 @@ function offerView() {
         ? '<div class="note">الإعلان ده على حساب الوسيط نفسه، فمينفعش عليه أوردر. لازم ينزل من حساب بايع أو مشتري.</div>'
         : available <= 0
         ? '<div class="note">الإعلان خلص، مفيش كمية متاحة.</div>'
-        : `<div class="field">
+        : `${(offer.payments || []).length > 1 ? `<div class="field">
+          <label>هتدفع إزاي؟</label>
+          <div class="pay-pick" id="orderMethodPick">
+            ${(offer.payments || []).map((m) => `<button type="button" class="pay-opt ${orderCur(offer) === CUR_OF[m] ? 'on' : ''}" data-order-method="${m}" aria-pressed="${orderCur(offer) === CUR_OF[m]}"><span class="tick" aria-hidden="true">${orderCur(offer) === CUR_OF[m] ? '✓' : ''}</span>${PAY_LABEL[m] || m}</button>`).join('')}
+          </div>
+        </div>` : ''}
+        <div class="field">
           <label for="orderQty">عايز كام؟ (المتاح ${kOf(available)})</label>
-          <select id="orderQty">${Array.from({ length: Math.floor(available / 1000) }, (_, i) => i + 1).map((k) => `<option value="${k * 1000}">${k.toLocaleString('en-US')}k · ${money(k * unitOf(offer))}</option>`).join('')}</select>
+          <select id="orderQty">${Array.from({ length: Math.floor(available / 1000) }, (_, i) => i + 1).map((k) => `<option value="${k * 1000}">${k.toLocaleString('en-US')}k · ${moneyIn(k * unitFor(offer, orderCur(offer)), orderCur(offer))}</option>`).join('')}</select>
         </div>
-        <p class="muted" id="orderTotal">الإجمالي ${money(Math.round((available / 1000) * unitOf(offer)))} · سعر الـ1k ${money(unitOf(offer))}</p>
+        <p class="muted" id="orderTotal">الإجمالي ${moneyIn(Math.round((available / 1000) * unitFor(offer, orderCur(offer)) * 100) / 100, orderCur(offer))} · سعر الـ1k ${moneyIn(unitFor(offer, orderCur(offer)), orderCur(offer))}</p>
         <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>اطلب أوردر</button>
         <p class="info-note">الطلب بيروح لصاحب الإعلان يوافق أو يرفض. مفيش شات ولا وسيلة تواصل غير بعد الموافقة.</p></div>`}
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
@@ -764,7 +795,7 @@ function ordersList(items) {
         <span class="title">${esc(order.code)} · ${silk(order.amount)}</span>
         <span class="${order.status === 'done' ? 'price' : 'status'}">${STATUS_LABEL[order.status]}</span>
       </span>
-      <span class="meta">${esc(order.server)} · ${money(order.price)} · ${esc(kindLabel(order.kind))}</span>
+      <span class="meta">${esc(order.server)} · ${moneyIn(order.price, order.currency)} · ${esc(kindLabel(order.kind))}</span>
     </button>`).join('');
 }
 
@@ -789,7 +820,7 @@ function myOrderCard(order) {
       <span class="title">${esc(order.code)} · ${silk(order.amount)}</span>
       <span class="${active ? 'status' : 'price'}">${STATUS_LABEL[order.status]}</span>
     </span>
-    <span class="meta">${esc(order.server)} · ${money(order.price)} · <span class="role-tag">${esc(roleLabel(order))}</span></span>
+    <span class="meta">${esc(order.server)} · ${moneyIn(order.price, order.currency)} · <span class="role-tag">${esc(roleLabel(order))}</span></span>
     <span class="meta">اتفتح ${esc(timeAgo(order.createdAt))}</span>
   </button>`;
 }
@@ -802,7 +833,9 @@ function offerNoOrderCard(offer, hasOrder) {
     ${thumb(offer)}
     <span class="listing-body">
       <span class="listing-amount">${silk(left)}</span>
-      <span class="listing-price">${money(unitOf(offer))} <span class="per-k">/ 1k</span></span>
+      <span class="listing-price">${(offer.payments || []).length
+        ? (offer.payments || []).map((m) => `${moneyIn(unitFor(offer, CUR_OF[m]), CUR_OF[m])}<span class="per-k"> / 1k</span>`).join(' · ')
+        : `${money(unitOf(offer))} <span class="per-k">/ 1k</span>`}</span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
       <span class="listing-meta">${partial ? `فاضل من ${silk(offer.amount)}` : 'الكمية كاملة'} · ${hasOrder ? 'عليه أوردر' : 'مفيش عليه أوردر'}</span>
     </span>
@@ -823,7 +856,7 @@ function requestsBlock() {
         <div class="row-item static">
           <span class="row-body">
             <span class="row-title"><bdi>${esc(r.requester.name)}</bdi> عايز ${silk(r.amount)} على <bdi>${esc(r.server)}</bdi></span>
-            <span class="row-sub">${money(r.price)} · ${(r.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</span>
+            <span class="row-sub">${moneyIn(r.price, r.currency)} · ${(r.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</span>
             <span class="req-actions">
               <button class="btn primary small" data-request-accept="${r.id}">موافق</button>
               <button class="btn ghost small" data-request-reject="${r.id}">رفض</button>
@@ -835,7 +868,7 @@ function requestsBlock() {
         <div class="row-item static">
           <span class="row-body">
             <span class="row-title">${silk(r.amount)} على <bdi>${esc(r.server)}</bdi> · <bdi>${esc(r.owner.name)}</bdi></span>
-            <span class="row-sub">مستني موافقة صاحب الإعلان · ${money(r.price)}</span>
+            <span class="row-sub">مستني موافقة صاحب الإعلان · ${moneyIn(r.price, r.currency)}</span>
           </span>
         </div>`).join('')}</div>` : ''}`;
 }
@@ -882,9 +915,9 @@ function orderView() {
     </ol>
     <dl class="facts">
       <div><dt>الكمية</dt><dd>${silk(order.amount)} (${kOf(order.amount)})</dd></div>
-      <div><dt>السعر</dt><dd>${money(order.price)}</dd></div>
-      <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${money(order.fee)}</dd></div>
-      <div><dt>صافي البايع</dt><dd>${money(order.netToSeller)}</dd></div>
+      <div><dt>السعر</dt><dd>${moneyIn(order.price, order.currency)}</dd></div>
+      <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${moneyIn(order.fee, order.currency)}</dd></div>
+      <div><dt>صافي البايع</dt><dd>${moneyIn(order.netToSeller, order.currency)}</dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(order.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       ${order.payout ? `<div><dt>بيانات الاستلام</dt><dd>${[
           order.payout.vodafone ? `<span class="pay-line">فودافون كاش: <bdi>${esc(order.payout.vodafone)}</bdi></span>` : '',
@@ -896,7 +929,7 @@ function orderView() {
     </dl>
     ${next && isMiddle ? `<div class="actions"><button class="btn primary" data-status="${next}">${NEXT_LABEL[next]}</button></div>` : ''}
     ${next && !isMiddle ? '<p class="muted">الوسيط هو اللي بيحرك الخطوات.</p>' : ''}
-    ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${money(order.fee)} وصافي البايع ${money(order.netToSeller)}.</p>` : ''}
+    ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${moneyIn(order.fee, order.currency)} وصافي البايع ${moneyIn(order.netToSeller, order.currency)}.</p>` : ''}
     ${order.status !== 'done' && order.status !== 'canceled'
       ? `<div class="actions"><button class="btn ghost" data-status="canceled">إلغاء الأوردر</button></div>` : ''}
     ${chatBlock()}
@@ -966,11 +999,12 @@ function attachQty() {
   const total = document.getElementById('orderTotal');
   const offer = state.selectedOffer;
   if (!box || !total || !offer) return;
-  const unit = unitOf(offer);
+  const cur = orderCur(offer);
+  const unit = unitFor(offer, cur);
   const paint = () => {
     const n = Number(box.value);
-    const value = Number.isFinite(n) && n > 0 ? Math.round((n / 1000) * unit) : 0;
-    total.textContent = `الإجمالي ${money(value)} · سعر الـ1k ${money(unit)}`;
+    const value = Number.isFinite(n) && n > 0 ? Math.round((n / 1000) * unit * 100) / 100 : 0;
+    total.textContent = `الإجمالي ${moneyIn(value, cur)} · سعر الـ1k ${moneyIn(unit, cur)}`;
   };
   box.addEventListener('change', paint);
   paint();
@@ -1264,6 +1298,10 @@ app.addEventListener('click', async (event) => {
     render();
     return;
   }
+  if (target.dataset.orderMethod) {
+    state.orderMethod = target.dataset.orderMethod;
+    return render();
+  }
   if (target.dataset.pay) {
     const key = target.dataset.pay;
     const list = state.payments || [];
@@ -1275,6 +1313,8 @@ app.addEventListener('click', async (event) => {
     if (tick) tick.textContent = on ? '✓' : '';
     const field = document.getElementById(key === 'vodafone' ? 'vodafoneField' : 'binanceField');
     if (field) field.hidden = !on;
+    const priceField = document.getElementById(key === 'vodafone' ? 'priceEgpField' : 'priceUsdField');
+    if (priceField) priceField.hidden = !on;
     return;
   }
   if (target.dataset.editOffer) {
@@ -1342,6 +1382,12 @@ app.addEventListener('click', async (event) => {
     target.remove();
     return;
   }
+  if (target.dataset.cur) {
+    state.currency = target.dataset.cur;
+    document.querySelectorAll('[data-cur]').forEach((b) => b.classList.toggle('on', b.dataset.cur === state.currency));
+    updateList();
+    return;
+  }
   if (target.dataset.filterKind) {
     state.kind = target.dataset.filterKind;
     document.querySelectorAll('[data-filter-kind]').forEach((b) => b.classList.toggle('on', b === target));
@@ -1385,7 +1431,7 @@ app.addEventListener('click', async (event) => {
     }
     target.disabled = true;
     try {
-      await api('/api/orders', { method: 'POST', body: { offerId, amount } });
+      await api('/api/orders', { method: 'POST', body: { offerId, amount, method: orderMethod(state.selectedOffer || {}) } });
       await loadAll();
       await loadRequests();
       toast('الطلب اتبعت لصاحب الإعلان، ومستني موافقته.');
@@ -1529,11 +1575,16 @@ app.addEventListener('submit', async (event) => {
     state.binance = bn;
     if (pays.includes('vodafone') && !vf) return toast('اكتب رقم فودافون كاش اللي هيستلم عليه.');
     if (pays.includes('binance') && !bn) return toast('اكتب معرف بينانس اللي هيستلم عليه.');
+    const priceEgp = Number(document.getElementById('price')?.value || 0);
+    const priceUsd = Number(document.getElementById('priceUsd')?.value || 0);
+    if (pays.includes('vodafone') && (!Number.isFinite(priceEgp) || priceEgp <= 0)) return toast('اكتب سعر الـ1k بالجنيه.');
+    if (pays.includes('binance') && (!Number.isFinite(priceUsd) || priceUsd <= 0)) return toast('اكتب سعر الـ1k بالدولار.');
     const payload = {
       kind,
       server: form.server.value.trim(),
       amount: amountValue,
-      unitPrice: Number(form.price.value),
+      unitPrice: pays.includes('vodafone') ? priceEgp : 0,
+      unitPriceUsd: pays.includes('binance') ? priceUsd : 0,
       contact: form.contact.value.trim(),
       note: form.note.value.trim(),
       photo: state.photo,
