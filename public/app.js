@@ -671,11 +671,15 @@ function adminUsersView() {
             <button class="btn small ghost" type="button" data-cancel-delete="1">إلغاء</button>
           </div>
         </form>` : ''}
+        ${isAdmin && u.id !== state.me?.id ? `<div class="acct-actions">
+          <button class="btn small ghost" data-remove-admin="${u.id}">شيل صلاحية المسؤول</button>
+        </div>` : ''}
         ${isAdmin ? '' : `<div class="acct-actions">
           <button class="btn small" data-warn-user="${u.id}">تحذير</button>
           <button class="btn small" data-block-user="${u.id}" data-blocked="${u.blockedAds ? '1' : '0'}">${u.blockedAds ? 'اسمح بالإعلانات' : 'منع الإعلانات'}</button>
           <button class="btn small danger" data-suspend-user="${u.id}" data-suspended="${u.suspended ? '1' : '0'}">${u.suspended ? 'رجّعه' : 'وقف الحساب'}</button>
           <button class="btn small ghost" data-note-user="${u.id}">ملاحظة</button>
+          <button class="btn small" data-make-admin="${u.id}">خليه مسؤول</button>
           <button class="btn small ghost" data-delete-user="${u.id}">امسح الحساب</button>
           ${u.warnCount ? `<button class="btn small ghost" data-clear-warns="${u.id}">مسح التحذيرات</button>` : ''}
         </div>`}
@@ -1219,6 +1223,7 @@ function orderView() {
   if (!order) return `${header()}<p class="muted">اختار أوردر الأول.</p>`;
   const stepIndex = STATUS_STEPS.findIndex((s) => s.key === order.status);
   const isMiddle = order.middle.id === state.me?.id;
+  const canMove = state.me?.role === 'middle';
   const next = NEXT[order.status];
   const mine = (id) => id === state.me?.id;
   return `${header()}
@@ -1247,8 +1252,10 @@ function orderView() {
     </dl>
     ${!state.me?.agreedAt ? `<div class="note">انت لسه موافقتش على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>.
       <div class="actions"><button class="btn primary" data-agree="1">أوافق على الاتفاقية</button></div></div>` : ''}
-    ${next && isMiddle ? `<div class="actions"><button class="btn primary" data-status="${next}">${NEXT_LABEL[next]}</button></div>` : ''}
-    ${next && !isMiddle ? '<p class="muted">الوسيط هو اللي بيحرك الخطوات.</p>' : ''}
+    ${canMove && !isMiddle && order.status !== 'done' && order.status !== 'canceled' ? `<div class="note">الأوردر ده مع ${esc(order.middle.name)}. تقدر تستلمه وتكمل عليه انت.
+      <div class="actions"><button class="btn" data-take-order="${order.id}">استلم الأوردر ده</button></div></div>` : ''}
+    ${next && canMove ? `<div class="actions"><button class="btn primary" data-status="${next}">${NEXT_LABEL[next]}</button></div>` : ''}
+    ${next && !canMove ? '<p class="muted">الوسيط هو اللي بيحرك الخطوات.</p>' : ''}
     ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${moneyIn(order.fee, order.currency)} وصافي البايع ${moneyIn(order.netToSeller, order.currency)}.</p>` : ''}
     ${order.status !== 'done' && order.status !== 'canceled'
       ? `<div class="actions"><button class="btn ghost" data-status="canceled">إلغاء الأوردر</button></div>` : ''}
@@ -1807,6 +1814,45 @@ app.addEventListener('click', async (event) => {
       await api('/api/notices/read', { method: 'POST', body: { id } });
       state.notices = (state.notices || []).map((n) => (n.id === id ? { ...n, readAt: new Date().toISOString() } : n));
       render();
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.takeOrder) {
+    const id = Number(target.dataset.takeOrder);
+    try {
+      const { order } = await api(`/api/orders/${id}/take`, { method: 'POST' });
+      state.order = order;
+      await loadAll();
+      render();
+      toast('الأوردر بقى معاك.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.makeAdmin) {
+    const userId = Number(target.dataset.makeAdmin);
+    if (!confirm('تخلي الحساب ده مسؤول؟ هيشوف كل الأوردرات ويقدر يتحكم في السيرفرات والحسابات.')) return;
+    try {
+      await api('/api/admin/users/role', { method: 'POST', body: { userId, role: 'middle' } });
+      await loadAdminUsers();
+      render();
+      toast('الحساب بقى مسؤول.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.removeAdmin) {
+    const userId = Number(target.dataset.removeAdmin);
+    if (!confirm('تشيل صلاحية المسؤول من الحساب ده؟')) return;
+    try {
+      await api('/api/admin/users/role', { method: 'POST', body: { userId, role: 'user' } });
+      await loadAdminUsers();
+      render();
+      toast('صلاحية المسؤول اتشالت.');
     } catch (error) {
       toast(error.message);
     }
