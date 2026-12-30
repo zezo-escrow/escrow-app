@@ -35,23 +35,103 @@ const toastEl = document.getElementById('toast');
 let pollTimer = null;
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = (value) => `${Number(value).toLocaleString('en-US')} ج.م`;
+const money = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang === 'ar' ? 'ج.م' : 'EGP'}`;
+const silk = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang === 'ar' ? 'سلك' : 'silk'}`;
 const dayOf = (iso) => new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long' }).format(new Date(iso));
 const kindLabel = (kind) => (kind === 'buy' ? 'بيشتري سلك' : 'بيبيع سلك');
 
 function timeAgo(iso) {
   const diff = Date.now() - new Date(iso).getTime();
   const minutes = Math.round(diff / 60000);
-  if (minutes < 1) return 'دلوقتي';
-  if (minutes < 60) return `قبل ${minutes} دقيقة`;
+  const l = state.lang || 'ar';
+  const unit = (n, ar, en, tr) => (l === 'ar' ? `قبل ${n} ${ar}` : l === 'tr' ? `${n} ${tr} önce` : `${n} ${en} ago`);
+  if (minutes < 1) return l === 'ar' ? 'دلوقتي' : l === 'tr' ? 'şimdi' : 'just now';
+  if (minutes < 60) return unit(minutes, 'دقيقة', 'min', 'dk');
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `قبل ${hours} ساعة`;
+  if (hours < 24) return unit(hours, 'ساعة', 'h', 'sa');
   const days = Math.round(hours / 24);
-  if (days < 30) return `قبل ${days} يوم`;
+  if (days < 30) return unit(days, 'يوم', 'd', 'g');
   return dayOf(iso);
 }
 
+
+/* ===== اللغة والثيم ===== */
+const LANGS = [
+  { key: 'ar', label: 'العربي' },
+  { key: 'en', label: 'English' },
+  { key: 'tr', label: 'Türkçe' },
+];
+const THEMES = [
+  { key: 'dark', label: 'غامق' },
+  { key: 'light', label: 'فاتح' },
+];
+
+function dict() {
+  return (window.I18N && window.I18N[state.lang]) || null;
+}
+
+function translateText(raw) {
+  const table = dict();
+  if (!table || state.lang === 'ar') return raw;
+  const text = String(raw);
+  const trimmed = text.trim();
+  if (!trimmed) return raw;
+  if (table[trimmed]) return text.replace(trimmed, table[trimmed]);
+  let out = text;
+  const keys = Object.keys(table)
+    .filter((k) => k.length > 3 && out.includes(k))
+    .sort((a, b) => b.length - a.length);
+  if (!keys.length) return raw;
+  for (const key of keys) out = out.split(key).join(table[key]);
+  return out;
+}
+
+function applyI18nDom(root) {
+  if (!root) return;
+  if (state.lang === 'ar') return;
+  const table = dict();
+  if (!table) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const next = translateText(node.nodeValue);
+    if (next !== node.nodeValue) node.nodeValue = next;
+  }
+  root.querySelectorAll('[placeholder],[aria-label],[title]').forEach((el) => {
+    for (const attr of ['placeholder', 'aria-label', 'title']) {
+      const value = el.getAttribute(attr);
+      if (!value) continue;
+      const next = translateText(value);
+      if (next !== value) el.setAttribute(attr, next);
+    }
+  });
+}
+
+function applyChrome() {
+  const l = state.lang || 'ar';
+  document.documentElement.lang = l;
+  document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
+  document.body.dataset.theme = state.theme || 'dark';
+}
+
+async function savePrefs(patch) {
+  if (patch.lang) state.lang = patch.lang;
+  if (patch.theme) state.theme = patch.theme;
+  try { localStorage.setItem('sm.lang', state.lang); localStorage.setItem('sm.theme', state.theme); } catch {}
+  applyChrome();
+  render();
+  if (!state.me) return;
+  try {
+    const { user } = await api('/api/prefs', { method: 'POST', body: patch });
+    state.me = { ...state.me, ...user };
+  } catch (error) {
+    toast(error.message || 'حصل خطأ، جرب تاني.');
+  }
+}
+
 function toast(text) {
+  text = translateText(text);
   toastEl.textContent = text;
   toastEl.classList.add('show');
   setTimeout(() => toastEl.classList.remove('show'), 2600);
@@ -125,11 +205,14 @@ function header() {
     : '<span></span>';
   const backBtn = `<button class="iconbtn" data-back="1" aria-label="رجوع">${menuIcon('back')}</button>`;
   const left = TAB_VIEWS.includes(state.view) ? bell : backBtn;
+  const avatarHtml = state.me?.photoUrl
+    ? `<img class="avatar avatar-img" src="${esc(state.me.photoUrl)}" alt="" />`
+    : `<span class="avatar">${esc(initial)}</span>`;
   return `<header class="topbar">
     ${left}
     <span class="brand">Sro Market</span>
     <div class="who">
-      ${state.me ? `<span class="who-name">${esc(name)}</span><span class="avatar">${esc(initial)}</span>` : '<button class="chip" data-go="auth">دخول / حساب جديد</button>'}
+      ${state.me ? `<span class="who-name">${esc(name)}</span>${avatarHtml}` : '<button class="chip" data-go="auth">دخول / حساب جديد</button>'}
     </div>
   </header>`;
 }
@@ -187,10 +270,10 @@ function listingCard(offer) {
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
-      <span class="listing-amount">${Number(available).toLocaleString('en-US')} سلك</span>
+      <span class="listing-amount">${silk(available)}</span>
       <span class="listing-price">${money(price)}</span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
-      <span class="listing-meta">${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
+      <span class="listing-meta seller-line">${offer.sellerPhoto ? `<img class="mini-avatar" src="${esc(offer.sellerPhoto)}" alt="" />` : ''}${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
     </span>
   </button>`;
 }
@@ -412,12 +495,20 @@ function accountView() {
   const since = state.me?.created_at ? dayOf(state.me.created_at) : '—';
   return `${header()}
     <section class="profile-card">
-      <span class="avatar lg">${esc(initial)}</span>
+      ${state.me?.photoUrl
+        ? `<img class="avatar lg avatar-img" src="${esc(state.me.photoUrl)}" alt="" />`
+        : `<span class="avatar lg">${esc(initial)}</span>`}
       <div class="profile-meta">
         <strong>${esc(name)}</strong>
         <span class="profile-badge">${middle ? 'وسيط مسؤول' : 'مستخدم'}</span>
+        <div class="photo-actions">
+          <label class="btn small" for="avatarInput">${state.me?.photoUrl ? 'غيّر الصورة' : 'حط صورة'}</label>
+          <input id="avatarInput" type="file" accept="image/*" hidden />
+          ${state.me?.photoUrl ? '<button class="btn ghost small" data-remove-avatar="1">شيلها</button>' : ''}
+        </div>
       </div>
     </section>
+    ${state.avatarError ? `<p class="error">${esc(state.avatarError)}</p>` : ''}
     <div class="card static facts-card">
       <div class="fact-line"><span>الاسم</span><b>${esc(name)}</b></div>
       <div class="fact-line"><span>الدور</span><b>${middle ? 'وسيط مسؤول' : 'مستخدم'}</b></div>
@@ -432,11 +523,28 @@ function accountView() {
 
 function settingsView() {
   const middle = state.me?.role === 'middle';
-  return `${header()}${chips()}
+  return `${header()}
     <h2>إعدادات التطبيق</h2>
-    ${middle ? `<div class="field"><label for="fee">عمولة الوسيط، بالميّة</label><input id="fee" inputmode="numeric" value="${state.feePct}" /></div>
-    <div class="actions"><button class="btn primary" data-save-fee="1">احفظ العمولة</button></div>`
-    : '<p class="muted">العمولة بيغيرها الوسيط المسؤول بس.</p>'}
+    <section class="info-card">
+      <h3 class="info-title">شكل التطبيق</h3>
+      <div class="seg" id="themeSeg">
+        ${THEMES.map((item) => `<button class="${(state.theme || 'dark') === item.key ? 'on' : ''}" data-theme-set="${item.key}">${item.label}</button>`).join('')}
+      </div>
+    </section>
+    <section class="info-card">
+      <h3 class="info-title">لغة التطبيق</h3>
+      <div class="seg" id="langSeg">
+        ${LANGS.map((item) => `<button class="${(state.lang || 'ar') === item.key ? 'on' : ''}" data-lang-set="${item.key}">${item.label}</button>`).join('')}
+      </div>
+    </section>
+    <section class="info-card">
+      <h3 class="info-title">عمولة الوسيط</h3>
+      ${middle
+        ? `<div class="field"><label for="fee">عمولة الوسيط، بالميّة</label><input id="fee" inputmode="numeric" value="${state.feePct}" /></div>
+           <div class="actions"><button class="btn primary" data-save-fee="1">احفظ العمولة</button></div>`
+        : `<div class="fact-line"><span>العمولة الحالية</span><b>${state.feePct}%</b></div>
+           <p class="info-note">العمولة بيغيرها الوسيط المسؤول بس.</p>`}
+    </section>
     <h2>تغيير الباسورد</h2>
     <form id="passwordForm">
       <div class="field"><label for="currentPassword">الباسورد الحالي</label><input id="currentPassword" name="current" type="password" autocomplete="current-password" required /></div>
@@ -459,10 +567,58 @@ function termsView() {
 }
 
 function supportView() {
-  return `${header()}${chips()}
-    <h2>التواصل مع الدعم</h2>
-    <div class="note"><strong>لسه بيتجهز</strong> مفيش قناة دعم رسمية لحد دلوقتي. هيتضاف هنا رقم واتساب ولينك ديسكورد.</div>
-    <p>في الشغل الحقيقي، الدعم هيكون من جوه الأوردر نفسه عشان المحادثة تفضل مربوطة بالطلب.</p>`;
+  const isAdmin = state.me?.role === 'middle';
+  const open = state.supportUser;
+  if (isAdmin && !open) {
+    const threads = state.supportThreads || [];
+    return `${header()}
+      <h2>التواصل مع الدعم</h2>
+      <p class="muted">كل المحادثات اللي جاية من الحسابات. ردك بيوصل لصاحب الحساب على طول.</p>
+      ${threads.length
+        ? `<div class="card static rows">${threads.map((t) => `
+            <button class="row-item" data-support-open="${t.userId}">
+              ${t.photoUrl ? `<img class="avatar small avatar-img" src="${esc(t.photoUrl)}" alt="" />` : `<span class="avatar small">${esc((t.name || '?').trim().charAt(0).toUpperCase())}</span>`}
+              <span class="row-body">
+                <span class="row-title">${esc(t.name)}</span>
+                <span class="row-sub">${esc(t.lastBody || '')}</span>
+              </span>
+              ${t.unread ? `<span class="tab-badge inline">${t.unread}</span>` : ''}
+            </button>`).join('')}</div>`
+        : '<div class="empty"><p class="empty-title">مفيش رسايل دعم لسه</p><p class="muted">أي حساب يكتب من صفحة المساعدة والدعم هتلاقي محادثته هنا.</p></div>'}`;
+  }
+
+  const threadName = isAdmin ? (state.supportThread?.name || '') : '';
+  const messages = state.supportMessages || [];
+  return `${header()}
+    <h2>${isAdmin ? `دعم: ${esc(threadName)}` : 'التواصل مع الدعم'}</h2>
+    <p class="muted">${isAdmin ? 'ردك بيوصل لصاحب الحساب في المحادثة دي.' : 'اكتب رسالتك للمسؤول، وهيوصلك رد هنا أول ما يفتح التطبيق.'}</p>
+    ${isAdmin ? '<div class="actions"><button class="btn ghost" data-support-back="1">كل المحادثات</button></div>' : ''}
+    <div class="messages support-messages" id="supportMessages">
+      ${messages.length
+        ? messages.map((m) => `<div class="msg ${isAdmin ? (m.fromAdmin ? 'mine' : '') : (m.fromAdmin ? '' : 'mine')}">
+            <span class="who">${m.auto ? 'رد آلي' : m.fromAdmin ? 'المسؤول' : 'انت'}</span>
+            <span class="body">${esc(m.body)}</span>
+          </div>`).join('')
+        : '<p class="muted">مفيش رسايل لسه. اكتب أول رسالة.</p>'}
+    </div>
+    <form id="supportForm" class="support-form">
+      <div class="field"><label for="supportBody">اكتب رسالة</label><input id="supportBody" name="body" placeholder="اكتب رسالة" autocomplete="off" required /></div>
+      <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>ابعت</button></div>
+    </form>`;
+}
+
+async function loadSupport() {
+  if (!state.me) return;
+  const isAdmin = state.me.role === 'middle';
+  if (isAdmin && !state.supportUser) {
+    const data = await api('/api/support');
+    state.supportThreads = data.threads || [];
+    return;
+  }
+  const q = isAdmin ? `?user=${state.supportUser}` : '';
+  const data = await api('/api/support' + q);
+  state.supportMessages = data.messages || [];
+  state.supportThread = data.thread || null;
 }
 
 function newOfferView() {
@@ -535,7 +691,7 @@ function ordersList(items) {
   return items.map((order) => `
     <button class="card" data-order="${order.id}">
       <span class="row">
-        <span class="title">${esc(order.code)} · ${Number(order.amount).toLocaleString('en-US')} سلك</span>
+        <span class="title">${esc(order.code)} · ${silk(order.amount)}</span>
         <span class="${order.status === 'done' ? 'price' : 'status'}">${STATUS_LABEL[order.status]}</span>
       </span>
       <span class="meta">${esc(order.server)} · ${money(order.price)} · ${esc(kindLabel(order.kind))}</span>
@@ -560,7 +716,7 @@ function myOrderCard(order) {
   const active = order.status !== 'done' && order.status !== 'canceled';
   return `<button class="card" data-order="${order.id}">
     <span class="row">
-      <span class="title">${esc(order.code)} · ${Number(order.amount).toLocaleString('en-US')} سلك</span>
+      <span class="title">${esc(order.code)} · ${silk(order.amount)}</span>
       <span class="${active ? 'status' : 'price'}">${STATUS_LABEL[order.status]}</span>
     </span>
     <span class="meta">${esc(order.server)} · ${money(order.price)} · <span class="role-tag">${esc(roleLabel(order))}</span></span>
@@ -624,13 +780,13 @@ function orderView() {
         : STATUS_STEPS.map((step, index) => `<li class="${index <= stepIndex ? 'done' : ''}"><span class="dot"></span><span>${step.label}</span></li>`).join('')}
     </ol>
     <dl class="facts">
-      <div><dt>الكمية</dt><dd>${Number(order.amount).toLocaleString('en-US')} سلك</dd></div>
+      <div><dt>الكمية</dt><dd>${silk(order.amount)}</dd></div>
       <div><dt>السعر</dt><dd>${money(order.price)}</dd></div>
       <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${money(order.fee)}</dd></div>
       <div><dt>صافي البايع</dt><dd>${money(order.netToSeller)}</dd></div>
-      <div><dt>البايع</dt><dd>${esc(order.seller.name)}${mine(order.seller.id) ? ' (انت)' : ''}</dd></div>
-      <div><dt>المشتري</dt><dd>${esc(order.buyer.name)}${mine(order.buyer.id) ? ' (انت)' : ''}</dd></div>
-      <div><dt>الوسيط</dt><dd>${esc(order.middle.name)}${isMiddle ? ' (انت)' : ''}</dd></div>
+      <div><dt>البايع</dt><dd class="party">${order.seller.photoUrl ? `<img class="mini-avatar" src="${esc(order.seller.photoUrl)}" alt="" />` : ''}${esc(order.seller.name)}${mine(order.seller.id) ? ' (انت)' : ''}</dd></div>
+      <div><dt>المشتري</dt><dd class="party">${order.buyer.photoUrl ? `<img class="mini-avatar" src="${esc(order.buyer.photoUrl)}" alt="" />` : ''}${esc(order.buyer.name)}${mine(order.buyer.id) ? ' (انت)' : ''}</dd></div>
+      <div><dt>الوسيط</dt><dd class="party">${order.middle.photoUrl ? `<img class="mini-avatar" src="${esc(order.middle.photoUrl)}" alt="" />` : ''}${esc(order.middle.name)}${isMiddle ? ' (انت)' : ''}</dd></div>
     </dl>
     ${next && isMiddle ? `<div class="actions"><button class="btn primary" data-status="${next}">${NEXT_LABEL[next]}</button></div>` : ''}
     ${next && !isMiddle ? '<p class="muted">الوسيط هو اللي بيحرك الخطوات.</p>' : ''}
@@ -660,8 +816,10 @@ function chatBlock() {
 const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings'];
 
 function render() {
+  applyChrome();
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
     app.innerHTML = authView();
+    applyI18nDom(app);
     return;
   }
   const views = {
@@ -683,11 +841,13 @@ function render() {
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
   app.innerHTML = `${body}${tabbar()}`;
+  applyI18nDom(app);
   if (state.view === 'order') {
     const box = document.getElementById('messages');
     if (box) box.scrollTop = box.scrollHeight;
   }
   if (state.view === 'new') attachPhoto();
+  if (state.view === 'account') attachAvatar();
   if (state.view === 'offer') attachQty();
 }
 
@@ -701,6 +861,25 @@ function attachQty() {
     const n = Number(box.value);
     const value = Number.isFinite(n) && n > 0 ? Math.round(n * unit) : 0;
     total.textContent = `الإجمالي ${money(value)} · سعر الألف ${money(Math.round(unit * 1000))}`;
+  });
+}
+
+function attachAvatar() {
+  const input = document.getElementById('avatarInput');
+  if (!input) return;
+  input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    state.avatarError = '';
+    try {
+      const dataUrl = await shrink(file);
+      const { user } = await api('/api/profile/photo', { method: 'POST', body: { photo: dataUrl } });
+      state.me = { ...state.me, ...user };
+      await loadAll().catch(() => {});
+    } catch (error) {
+      state.avatarError = error.message || 'مش قادر أرفع الصورة.';
+    }
+    render();
   });
 }
 
@@ -783,9 +962,20 @@ async function boot() {
     const me = await api('/api/me');
     state.me = me.user;
     state.feePct = me.feePct;
+    if (me.user?.lang) state.lang = me.user.lang;
+    if (me.user?.theme) state.theme = me.user.theme;
   } catch {
     state.me = null;
   }
+  if (!state.me) {
+    try {
+      const savedLang = localStorage.getItem('sm.lang');
+      const savedTheme = localStorage.getItem('sm.theme');
+      if (savedLang) state.lang = savedLang;
+      if (savedTheme) state.theme = savedTheme;
+    } catch {}
+  }
+  applyChrome();
   await loadAll().catch(() => {});
   await loadAlerts();
   render();
@@ -813,6 +1003,7 @@ function go(view) {
   state.error = '';
   stopPolling();
   if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
+  if (view === 'support') loadSupport().then(render).catch(() => render());
   render();
   if (view === 'order') startPolling();
 }
@@ -848,6 +1039,26 @@ function startPolling() {
   }, 4000);
 }
 
+app.addEventListener('submit', async (event) => {
+  if (event.target.id !== 'supportForm') return;
+  event.preventDefault();
+  const input = document.getElementById('supportBody');
+  const body = (input?.value || '').trim();
+  if (!body) return;
+  state.busy = true;
+  render();
+  try {
+    const payload = { body };
+    if (state.me?.role === 'middle' && state.supportUser) payload.userId = state.supportUser;
+    await api('/api/support', { method: 'POST', body: payload });
+    await loadSupport();
+  } catch (error) {
+    toast(error.message || 'حصل خطأ، جرب تاني.');
+  }
+  state.busy = false;
+  render();
+});
+
 app.addEventListener('input', (event) => {
   if (event.target.id === 'searchInput') {
     state.query = event.target.value;
@@ -864,6 +1075,20 @@ app.addEventListener('click', async (event) => {
     const prev = (state.history || []).pop();
     return go(prev && prev !== state.view ? prev : 'home');
   }
+  if (target.dataset.supportOpen) {
+    state.supportUser = Number(target.dataset.supportOpen);
+    state.supportMessages = [];
+    await loadSupport().catch(() => {});
+    return render();
+  }
+  if (target.dataset.supportBack) {
+    state.supportUser = null;
+    state.supportMessages = [];
+    await loadSupport().catch(() => {});
+    return render();
+  }
+  if (target.dataset.themeSet) return savePrefs({ theme: target.dataset.themeSet });
+  if (target.dataset.langSet) return savePrefs({ lang: target.dataset.langSet });
   if (target.dataset.auth) {
     state.authMode = target.dataset.auth;
     state.error = '';
@@ -872,6 +1097,16 @@ app.addEventListener('click', async (event) => {
   if (target.dataset.kind) {
     document.querySelectorAll('#kindSeg button').forEach((b) => b.classList.toggle('on', b === target));
     return;
+  }
+  if (target.dataset.removeAvatar) {
+    try {
+      const { user } = await api('/api/profile/photo', { method: 'POST', body: { photo: '' } });
+      state.me = { ...state.me, ...user };
+      await loadAll().catch(() => {});
+    } catch (error) {
+      state.avatarError = error.message || 'مش قادر أشيل الصورة.';
+    }
+    return render();
   }
   if (target.dataset.removePhoto) {
     state.photo = null;
@@ -1014,6 +1249,9 @@ app.addEventListener('submit', async (event) => {
       const me = await api('/api/me');
       state.me = me.user;
       state.feePct = me.feePct;
+      if (me.user?.lang) state.lang = me.user.lang;
+      if (me.user?.theme) state.theme = me.user.theme;
+      applyChrome();
       await loadAll();
       await loadAlerts();
       state.busy = false;
