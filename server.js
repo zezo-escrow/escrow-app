@@ -524,8 +524,6 @@ async function handleApi(req, res, pathname) {
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
     if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price <= 0) return json(res, 400, { error: 'الكمية والسعر لازم يكونوا أرقام أكبر من صفر.' });
-    const sold = Number((await prep("SELECT COALESCE(SUM(amount),0) AS n FROM orders WHERE offer_id = ? AND status <> 'canceled'").get(id)).n);
-    if (amount < sold) return json(res, 400, { error: `في أوردرات محجوزة ${sold} سلك، الكمية مش تنفع تقل عن كده.` });
     const vodafone = String(body.vodafone == null ? (row.vodafone || '') : body.vodafone).trim().slice(0, 40);
     const binance = String(body.binance == null ? (row.binance || '') : body.binance).trim().slice(0, 60);
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
@@ -541,7 +539,7 @@ async function handleApi(req, res, pathname) {
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
     await prep(`UPDATE offers SET server = ?, amount = ?, price = ?, contact = ?, note = ?, photo = ?, remaining = ?, payments = ?, vodafone = ?, binance = ? WHERE id = ?`)
-      .run(server, amount, price, contact, note, photoName, amount - sold, payments.join(','),
+      .run(server, amount, price, contact, note, photoName, amount, payments.join(','),
         payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, id);
     const fresh = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(id);
     return json(res, 200, { offer: offerView(fresh, user) });
