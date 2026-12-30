@@ -382,6 +382,11 @@ function homeView() {
       <span class="alert-text">عندك ${state.alerts.pending} أوردر مستني وساطتك</span>
       <span class="alert-cta">افتح</span>
     </button>` : ''}
+    ${state.me && (state.alerts.requests || 0) > 0 ? `<button class="alert-card" data-go="myorders">
+      <span class="alert-dot" aria-hidden="true"></span>
+      <span class="alert-text">عندك ${state.alerts.requests} طلب مستني موافقتك</span>
+      <span class="alert-cta">افتح</span>
+    </button>` : ''}
     ${homeInfo()}
     <h2 class="sr-title">السوق</h2>
     ${searchBlock()}
@@ -1004,14 +1009,14 @@ function shrink(file) {
 
 async function loadAlerts() {
   if (!state.me) {
-    state.alerts = { pending: 0, orders: [] };
+    state.alerts = { pending: 0, orders: [], requests: 0 };
     return;
   }
   try {
     const res = await api('/api/alerts');
-    state.alerts = { pending: res.pending || 0, orders: res.orders || [] };
+    state.alerts = { pending: res.pending || 0, orders: res.orders || [], requests: res.requests || 0 };
   } catch {
-    state.alerts = { pending: 0, orders: [] };
+    state.alerts = { pending: 0, orders: [], requests: 0 };
   }
 }
 
