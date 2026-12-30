@@ -230,6 +230,7 @@ function orderView(row) {
   return {
     id: row.id,
     code: row.code,
+    offerId: row.offer_id,
     kind: row.kind,
     server: row.server,
     amount: row.amount,
