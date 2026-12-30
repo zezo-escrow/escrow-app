@@ -421,7 +421,18 @@ button.btn.danger:hover { background: #241a1a; }
 
 /* شريط علوي */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.topbar .brand { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
+.topbar .brand { display: inline-flex; align-items: center; gap: 7px; }
+.brand-mark { width: 26px; height: 26px; display: block; flex: none; }
+.brand-word { display: inline-flex; align-items: baseline; gap: 4px; line-height: 1; }
+.brand-word b { font-size: 15px; font-weight: 800; letter-spacing: .02em; color: var(--ink); }
+.brand-word i { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: .2em; color: var(--ink-2); }
+[data-theme="light"] .brand-word b { color: #14181d; }
+[data-theme="light"] .brand-word i { color: #5b646d; }
+.auth-brand { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 6px 0 2px; }
+.auth-brand .brand-mark { width: 76px; height: 76px; }
+.auth-brand .brand-word { gap: 7px; }
+.auth-brand .brand-word b { font-size: 26px; }
+.auth-brand .brand-word i { font-size: 13px; letter-spacing: .3em; }
 .topbar .who { display: flex; align-items: center; gap: 10px; }
 .topbar .who-name { font-size: 14px; color: var(--ink-2); }
 .avatar {
