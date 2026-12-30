@@ -127,7 +127,7 @@ function header() {
   const left = TAB_VIEWS.includes(state.view) ? bell : backBtn;
   return `<header class="topbar">
     ${left}
-    <span class="brand">وساطة السلك</span>
+    <span class="brand">Sro Market</span>
     <div class="who">
       ${state.me ? `<span class="who-name">${esc(name)}</span><span class="avatar">${esc(initial)}</span>` : '<button class="chip" data-go="auth">دخول / حساب جديد</button>'}
     </div>
@@ -145,7 +145,7 @@ function menuRow(go, icon, title, sub) {
 function authView() {
   const isLogin = state.authMode === 'login';
   return `<div class="auth">
-    <h1>وساطة السلك</h1>
+    <h1>Sro Market</h1>
     <p class="muted" style="text-align:center">سجل حسابك عشان تنشر إعلانك، وتتابع معاملاتك، وتكلم البايع والمشتري والوسيط في نفس الأوردر.</p>
     <div class="seg" style="margin-top:18px">
       <button class="${isLogin ? 'on' : ''}" data-auth="login">تسجيل دخول</button>
