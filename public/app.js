@@ -611,7 +611,7 @@ function supportView() {
     <div class="messages support-messages" id="supportMessages">
       ${messages.length
         ? messages.map((m) => `<div class="msg ${isAdmin ? (m.fromAdmin ? 'mine' : '') : (m.fromAdmin ? '' : 'mine')}">
-            <span class="who">${m.auto ? 'رد آلي' : m.fromAdmin ? 'المسؤول' : 'انت'}</span>
+            <span class="who">${m.auto ? 'رد آلي' : m.fromAdmin ? 'المسؤول' : (isAdmin ? esc(threadName || 'صاحب الحساب') : 'انت')}</span>
             <span class="body">${esc(m.body)}</span>
           </div>`).join('')
         : '<p class="muted">مفيش رسايل لسه. اكتب أول رسالة.</p>'}
@@ -1093,7 +1093,12 @@ function go(view) {
   state.error = '';
   stopPolling();
   if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
-  if (view === 'support') loadSupport().then(render).catch(() => render());
+  if (view === 'support') {
+    state.supportUser = null;
+    state.supportMessages = [];
+    state.supportThread = null;
+    loadSupport().then(render).catch(() => render());
+  }
   if (view === 'myorders' || view === 'home') loadRequests().then(render).catch(() => render());
   render();
   if (view === 'order') startPolling();
@@ -1163,6 +1168,13 @@ app.addEventListener('click', async (event) => {
 
   if (target.dataset.go) return go(target.dataset.go);
   if (target.dataset.back) {
+    if (state.view === 'support' && state.supportUser) {
+      state.supportUser = null;
+      state.supportMessages = [];
+      state.supportThread = null;
+      await loadSupport().catch(() => {});
+      return render();
+    }
     const prev = (state.history || []).pop();
     return go(prev && prev !== state.view ? prev : 'home');
   }
