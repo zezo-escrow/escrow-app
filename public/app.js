@@ -13,6 +13,7 @@ const state = {
   query: '',
   kind: 'all',
   server: null,
+  alerts: { pending: 0, orders: [] },
   photo: null,
   error: '',
   busy: false,
@@ -88,6 +89,7 @@ function tabbar() {
     <button class="tab ${state.view === tab.view ? 'is-active' : ''}" data-go="${tab.view}" aria-label="${tab.label}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[tab.icon]}</svg>
       <span>${tab.label}</span>
+      ${tab.view === 'menu' && state.alerts.pending ? `<span class="tab-badge">${state.alerts.pending}</span>` : ''}
     </button>`).join('')}</nav>`;
 }
 
@@ -137,14 +139,21 @@ function thumb(offer) {
     : `<span class="thumb ph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m5 17 5-4 3 2 3-3 3 3"/></svg></span>`;
 }
 
+function availableOf(offer) {
+  return offer.remaining == null ? offer.amount : offer.remaining;
+}
+
 function listingCard(offer) {
+  const available = availableOf(offer);
+  const price = offer.remainingPrice == null ? offer.price : offer.remainingPrice;
+  const partial = available < offer.amount;
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
-      <span class="listing-amount">${Number(offer.amount).toLocaleString('en-US')} سلك</span>
-      <span class="listing-price">${money(offer.price)}</span>
+      <span class="listing-amount">${Number(available).toLocaleString('en-US')} سلك</span>
+      <span class="listing-price">${money(price)}</span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
-      <span class="listing-meta">${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
+      <span class="listing-meta">${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
     </span>
   </button>`;
 }
@@ -157,6 +166,7 @@ function adsLabel(n) {
 }
 
 function matches(offer) {
+  if (offer.soldOut || availableOf(offer) <= 0) return false;
   if (state.kind !== 'all' && offer.kind !== state.kind) return false;
   if (state.server && offer.server !== state.server) return false;
   const query = state.query.trim().toLowerCase();
@@ -199,6 +209,11 @@ function fab() {
 function homeView() {
   const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled');
   return `${header()}
+    ${state.me?.role === 'middle' && state.alerts.pending ? `<button class="alert-card" data-go="myorders">
+      <span class="alert-dot" aria-hidden="true"></span>
+      <span class="alert-text">عندك ${state.alerts.pending} أوردر مستني وساطتك</span>
+      <span class="alert-cta">افتح</span>
+    </button>` : ''}
     <h2 class="sr-title">السوق</h2>
     ${searchBlock()}
     <div id="listBlock">${listBlock()}</div>
@@ -359,13 +374,15 @@ function offerView() {
   const offer = state.selectedOffer;
   if (!offer) return `${header()}<p class="muted">اختار إعلان الأول.</p>`;
   const mine = offer.ownerId === state.me?.id;
+  const available = availableOf(offer);
   return `${header()}
     <h2>${esc(kindLabel(offer.kind))} · ${esc(offer.server)}</h2>
     ${offer.photoUrl ? `<div class="offer-photo"><img src="${esc(offer.photoUrl)}" alt="صورة الإعلان" /></div>` : ''}
     <dl class="facts">
       <div><dt>السيرفر</dt><dd>${esc(offer.server)}</dd></div>
-      <div><dt>الكمية</dt><dd>${Number(offer.amount).toLocaleString('en-US')} سلك</dd></div>
-      <div><dt>السعر</dt><dd>${money(offer.price)}</dd></div>
+      <div><dt>الكمية المتاحة</dt><dd>${Number(available).toLocaleString('en-US')} سلك</dd></div>
+      <div><dt>إجمالي الإعلان</dt><dd>${Number(offer.amount).toLocaleString('en-US')} سلك</dd></div>
+      <div><dt>${available < offer.amount ? 'سعر المتاح' : 'السعر'}</dt><dd>${money(available < offer.amount ? Math.round((available * offer.price) / offer.amount) : offer.price)}</dd></div>
       <div><dt>سعر الألف</dt><dd>${money((offer.price / offer.amount) * 1000)}</dd></div>
       <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
       <div><dt>التواصل</dt><dd>${esc(offer.contact)}</dd></div>
@@ -378,7 +395,14 @@ function offerView() {
         ? '<div class="actions"><button class="btn primary" data-go="auth">سجل دخول عشان تفتح أوردر</button></div>'
         : state.me?.role === 'middle'
         ? '<div class="note">انت الوسيط، فمش بتفتح أوردرات. افتحها من حساب البايع أو المشتري.</div>'
-        : `<div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>افتح أوردر على الإعلان</button></div>`}
+        : available <= 0
+        ? '<div class="note">الإعلان خلص، مفيش كمية متاحة.</div>'
+        : `<div class="field">
+          <label for="orderQty">الكمية اللي عايزها (المتاح ${Number(available).toLocaleString('en-US')} سلك)</label>
+          <input id="orderQty" type="number" inputmode="numeric" min="1" max="${available}" step="1" value="${available}" />
+        </div>
+        <p class="muted" id="orderTotal">الإجمالي ${money(Math.round((available * offer.price) / offer.amount))} · سعر الألف ${money(Math.round((offer.price / offer.amount) * 1000))}</p>
+        <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>افتح أوردر على الإعلان</button></div>`}
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
 }
 
@@ -442,7 +466,7 @@ function myOrdersView() {
   const finished = orders.filter((o) => o.status === 'done' || o.status === 'canceled');
   const withOrder = new Set(orders.map((o) => o.offerId));
   const myOffers = (state.offers || []).filter((o) => o.ownerId === state.me?.id);
-  const waiting = myOffers.filter((o) => !withOrder.has(o.id));
+  const waiting = myOffers.filter((o) => !withOrder.has(o.id) && availableOf(o) > 0);
   return `${header()}${chips()}
     <h2>أوردراتي</h2>
     <div class="stats">
@@ -540,6 +564,20 @@ function render() {
     if (box) box.scrollTop = box.scrollHeight;
   }
   if (state.view === 'new') attachPhoto();
+  if (state.view === 'offer') attachQty();
+}
+
+function attachQty() {
+  const box = document.getElementById('orderQty');
+  const total = document.getElementById('orderTotal');
+  const offer = state.selectedOffer;
+  if (!box || !total || !offer) return;
+  const unit = offer.price / offer.amount;
+  box.addEventListener('input', () => {
+    const n = Number(box.value);
+    const value = Number.isFinite(n) && n > 0 ? Math.round(n * unit) : 0;
+    total.textContent = `الإجمالي ${money(value)} · سعر الألف ${money(Math.round(unit * 1000))}`;
+  });
 }
 
 function attachPhoto() {
@@ -587,6 +625,19 @@ function shrink(file) {
   });
 }
 
+async function loadAlerts() {
+  if (!state.me) {
+    state.alerts = { pending: 0, orders: [] };
+    return;
+  }
+  try {
+    const res = await api('/api/alerts');
+    state.alerts = { pending: res.pending || 0, orders: res.orders || [] };
+  } catch {
+    state.alerts = { pending: 0, orders: [] };
+  }
+}
+
 async function loadAll() {
   const offers = await api('/api/offers');
   state.offers = offers.offers;
@@ -611,7 +662,14 @@ async function boot() {
     state.me = null;
   }
   await loadAll().catch(() => {});
+  await loadAlerts();
   render();
+  setInterval(async () => {
+    if (!state.me) return;
+    const before = state.alerts.pending;
+    await loadAlerts();
+    if (state.alerts.pending !== before && (state.view === 'home' || state.view === 'menu' || state.view === 'myorders')) render();
+  }, 30000);
 }
 
 function go(view) {
@@ -729,9 +787,15 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.openOrder) {
     const offerId = Number(target.dataset.openOrder);
+    const qtyBox = document.getElementById('orderQty');
+    const amount = qtyBox ? Number(qtyBox.value) : undefined;
+    if (qtyBox && (!Number.isFinite(amount) || amount <= 0)) {
+      toast('اكتب كمية صحيحة.');
+      return;
+    }
     target.disabled = true;
     try {
-      const { order } = await api('/api/orders', { method: 'POST', body: { offerId } });
+      const { order } = await api('/api/orders', { method: 'POST', body: { offerId, amount } });
       await loadAll();
       state.order = order;
       state.messages = [];
@@ -749,6 +813,7 @@ app.addEventListener('click', async (event) => {
       const { order } = await api(`/api/orders/${id}`);
       state.order = order;
       state.messages = [];
+      await loadAlerts();
       go('order');
       await refreshMessages();
     } catch (error) {
@@ -801,6 +866,7 @@ app.addEventListener('submit', async (event) => {
       const me = await api('/api/me');
       state.feePct = me.feePct;
       await loadAll();
+      await loadAlerts();
       state.busy = false;
       state.view = 'home';
       render();
