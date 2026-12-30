@@ -131,6 +131,12 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_handoffs (
+  code TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS notices (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -515,7 +521,10 @@ async function handleApi(req, res, pathname) {
     const cid = await googleClientId();
     if (!cid) return json(res, 400, { error: 'تسجيل الدخول بجوجل مش متفعّل.' });
     const state = crypto.randomBytes(16).toString('hex');
-    res.setHeader('set-cookie', `gstate=${state}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
+    const fromApp = new URL(req.url, 'https://x').searchParams.get('app') === '1';
+    const cookies = [`gstate=${state}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`];
+    if (fromApp) cookies.push(`gapp=1; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
+    res.setHeader('set-cookie', cookies);
     const params = new URLSearchParams({
       client_id: cid,
       redirect_uri: googleRedirectUri(req),
@@ -577,12 +586,40 @@ async function handleApi(req, res, pathname) {
     } else if (!row.email_verified_at) {
       await prep('UPDATE users SET email_verified_at = ? WHERE id = ?').run(now(), row.id);
     }
+    if (parseCookies(req).gapp === '1') {
+      // الدخول جاي من التطبيق: بنسلّم الجلسة للتطبيق بكود بيستخدم مرة واحدة
+      const handoff = crypto.randomBytes(24).toString('hex');
+      await prep('INSERT INTO app_handoffs(code, user_id, created_at) VALUES(?,?,?)').run(handoff, row.id, now());
+      await prep('DELETE FROM app_handoffs WHERE created_at < ?').run(new Date(Date.now() - 10 * 60 * 1000).toISOString());
+      res.setHeader('set-cookie', 'gapp=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+      res.writeHead(302, { location: `sromarket://auth?code=${handoff}` });
+      res.end();
+      return true;
+    }
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
     res.writeHead(302, { location: '/' });
     res.end();
     return true;
+  }
+
+  if (pathname === '/api/app/handoff' && method === 'POST') {
+    const body = await readBody(req);
+    const code = String(body.code || '').trim();
+    if (!code) return json(res, 400, { error: 'الكود مش موجود.' });
+    const row = await prep('SELECT * FROM app_handoffs WHERE code = ?').get(code);
+    if (!row || row.used) return json(res, 400, { error: 'الكود مش صالح، جرب تدخل تاني.' });
+    const age = Date.now() - new Date(row.created_at).getTime();
+    if (!Number.isFinite(age) || age > 5 * 60 * 1000) return json(res, 400, { error: 'الكود انتهت صلاحيته، جرب تدخل تاني.' });
+    await prep('UPDATE app_handoffs SET used = 1 WHERE code = ?').run(code);
+    const target = await prep('SELECT id, name, role, suspended, deleted_at FROM users WHERE id = ?').get(row.user_id);
+    if (!target || target.deleted_at) return json(res, 400, { error: 'الحساب مش موجود.' });
+    if (target.suspended) return json(res, 403, { error: 'الحساب ده موقوف. كلّم المسؤول من صفحة المساعدة والدعم.' });
+    const token = crypto.randomBytes(32).toString('hex');
+    await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, target.id, now());
+    setSessionCookie(res, token);
+    return json(res, 200, { ok: true, user: { id: target.id, name: target.name, role: target.role } });
   }
 
   if (pathname === '/api/config' && method === 'GET') {
