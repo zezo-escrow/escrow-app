@@ -131,6 +131,9 @@ async function initDb() {
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS payments TEXT');
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS vodafone TEXT');
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS binance TEXT');
+  await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS unit_price INTEGER');
+  await pool.query('UPDATE offers SET unit_price = GREATEST(1, ROUND(price * 1000.0 / NULLIF(amount, 0))) WHERE unit_price IS NULL AND amount > 0');
+  await pool.query('UPDATE offers SET price = ROUND(amount / 1000.0 * unit_price) WHERE unit_price IS NOT NULL AND amount > 0');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS vodafone TEXT');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS binance TEXT');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS payments TEXT');
@@ -291,8 +294,8 @@ function offerView(row, viewer) {
       : null,
     payoutHidden: !canSeeContact && !!(row.vodafone || row.binance),
     remaining: row.remaining == null ? row.amount : row.remaining,
-    remainingPrice: Math.round(((row.remaining == null ? row.amount : row.remaining) * row.price) / row.amount),
-    unitPrice: Math.round((row.price / row.amount) * 1000),
+    unitPrice: row.unit_price == null ? Math.round((row.price / row.amount) * 1000) : row.unit_price,
+    remainingPrice: Math.round(((row.remaining == null ? row.amount : row.remaining) / 1000) * (row.unit_price == null ? (row.price / row.amount) * 1000 : row.unit_price)),
     soldOut: (row.remaining == null ? row.amount : row.remaining) <= 0,
   };
 }
@@ -454,7 +457,7 @@ async function handleApi(req, res, pathname) {
     const kind = body.kind === 'buy' ? 'buy' : 'sell';
     const server = String(body.server || '').trim().slice(0, 40);
     const amount = Math.round(Number(body.amount));
-    const price = Math.round(Number(body.price));
+    const unitPrice = Math.round(Number(body.unitPrice == null ? body.pricePer1k : body.unitPrice));
     const contact = String(body.contact || '').trim().slice(0, 80);
     const note = String(body.note || '').trim().slice(0, 300);
     const PAY_METHODS = ['vodafone', 'binance'];
@@ -468,7 +471,9 @@ async function handleApi(req, res, pathname) {
     if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price <= 0) return json(res, 400, { error: 'الكمية والسعر لازم يكونوا أرقام أكبر من صفر.' });
+    if (!Number.isFinite(amount) || amount < 1000 || amount % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) return json(res, 400, { error: 'اكتب سعر الـ1k أكبر من صفر.' });
+    const price = Math.round((amount / 1000) * unitPrice);
     let photoName = null;
     const photo = typeof body.photo === 'string' ? body.photo : '';
     if (photo) {
@@ -478,9 +483,9 @@ async function handleApi(req, res, pathname) {
       if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
-    const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments, vodafone, binance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
+    const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments, vodafone, binance, unit_price) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
       .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','),
-        payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null);
+        payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, unitPrice);
     const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
     return json(res, 200, { offer: offerView(row) });
   }
@@ -513,7 +518,8 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const server = String(body.server == null ? row.server : body.server).trim().slice(0, 40);
     const amount = Math.round(Number(body.amount == null ? row.amount : body.amount));
-    const price = Math.round(Number(body.price == null ? row.price : body.price));
+    const rowUnit = row.unit_price == null ? Math.round((row.price * 1000) / row.amount) : row.unit_price;
+    const unitPrice = Math.round(Number(body.unitPrice == null ? (body.pricePer1k == null ? rowUnit : body.pricePer1k) : body.unitPrice));
     const contact = String(body.contact == null ? row.contact : body.contact).trim().slice(0, 80);
     const note = String(body.note == null ? (row.note || '') : body.note).trim().slice(0, 300);
     const PAY_METHODS = ['vodafone', 'binance'];
@@ -523,7 +529,9 @@ async function handleApi(req, res, pathname) {
     if (!payments.length) return json(res, 400, { error: 'اختار طريقة دفع واحدة على الأقل.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     if (SERVERS.length && !SERVERS.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price <= 0) return json(res, 400, { error: 'الكمية والسعر لازم يكونوا أرقام أكبر من صفر.' });
+    if (!Number.isFinite(amount) || amount < 1000 || amount % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) return json(res, 400, { error: 'اكتب سعر الـ1k أكبر من صفر.' });
+    const price = Math.round((amount / 1000) * unitPrice);
     const vodafone = String(body.vodafone == null ? (row.vodafone || '') : body.vodafone).trim().slice(0, 40);
     const binance = String(body.binance == null ? (row.binance || '') : body.binance).trim().slice(0, 60);
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
@@ -538,9 +546,9 @@ async function handleApi(req, res, pathname) {
       if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
-    await prep(`UPDATE offers SET server = ?, amount = ?, price = ?, contact = ?, note = ?, photo = ?, remaining = ?, payments = ?, vodafone = ?, binance = ? WHERE id = ?`)
+    await prep(`UPDATE offers SET server = ?, amount = ?, price = ?, contact = ?, note = ?, photo = ?, remaining = ?, payments = ?, vodafone = ?, binance = ?, unit_price = ? WHERE id = ?`)
       .run(server, amount, price, contact, note, photoName, amount, payments.join(','),
-        payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, id);
+        payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, unitPrice, id);
     const fresh = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(id);
     return json(res, 200, { offer: offerView(fresh, user) });
   }
@@ -630,9 +638,10 @@ async function handleApi(req, res, pathname) {
     const available = offer.remaining == null ? offer.amount : offer.remaining;
     if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
     const wanted = body.amount == null || body.amount === '' ? available : Math.round(Number(body.amount));
-    if (!Number.isFinite(wanted) || wanted <= 0) return json(res, 400, { error: 'اكتب كمية صحيحة.' });
+    if (!Number.isFinite(wanted) || wanted < 1000 || wanted % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k.' });
     if (wanted > available) return json(res, 400, { error: `المتاح ${available} سلك بس.` });
-    const dealPrice = Math.round((wanted * offer.price) / offer.amount);
+    const offerUnit = offer.unit_price == null ? (offer.price * 1000) / offer.amount : offer.unit_price;
+    const dealPrice = Math.round((wanted / 1000) * offerUnit);
     const duplicate = await prep("SELECT id FROM order_requests WHERE offer_id = ? AND requester_id = ? AND status = 'pending'").get(offer.id, user.id);
     if (duplicate) return json(res, 400, { error: 'عندك طلب مستني موافقة صاحب الإعلان بالفعل.' });
     const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at) VALUES(?,?,?,?,?,?,?) RETURNING id')
