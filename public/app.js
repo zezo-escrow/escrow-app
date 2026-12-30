@@ -18,6 +18,8 @@ const state = {
   server: null,
   alerts: { pending: 0, orders: [] },
   servers: [],
+  adminServers: [],
+  renameServer: null,
   photo: null,
   payments: [],
   vodafone: '',
@@ -210,6 +212,7 @@ const MENU_ICONS = {
   star: '<path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8Z"/>',
   bell: '<path d="M6 9a6 6 0 1 1 12 0c0 4 1.4 5.4 2 6H4c.6-.6 2-2 2-6Z"/><path d="M10 18a2 2 0 0 0 4 0"/>',
   back: '<path d="M9 5l7 7-7 7"/>',
+  server: '<rect x="4" y="5" width="16" height="6" rx="2"/><rect x="4" y="13" width="16" height="6" rx="2"/><path d="M8 8h.01M8 16h.01"/>',
 };
 
 function menuIcon(name) {
@@ -557,6 +560,7 @@ function serversView() {
   return `${header()}${chips()}
     <h2>السيرفرات اللي هنتعامل فيها</h2>
     <p>السيرفرات اللي الوساطة شغالة عليها دلوقتي.</p>
+    ${state.me?.role === 'middle' ? '<div class="actions"><button class="btn" data-go="adminservers">إدارة السيرفرات</button></div>' : ''}
     ${known.length
       ? known.map((name) => {
         const count = state.offers.filter((o) => o.server === name).length;
@@ -572,6 +576,49 @@ function serversView() {
           <p class="empty-title">مفيش سيرفرات مضافة لسه</p>
           <p class="muted">أسماء السيرفرات هتتضاف قريب، وبعدها أي إعلان جديد يختار منها.</p>
         </div>`}`;
+}
+
+async function loadAdminServers() {
+  if (!state.me || state.me.role !== 'middle') { state.adminServers = []; return; }
+  try {
+    const res = await api('/api/admin/servers');
+    state.adminServers = res.servers || [];
+  } catch {
+    state.adminServers = [];
+  }
+}
+
+function adminServersView() {
+  const list = state.adminServers || [];
+  const rows = list.map((s) => (state.renameServer === s.name
+    ? `<form class="srv-admin-row editing" data-rename-server-form="${esc(s.name)}">
+        <input name="name" value="${esc(s.name)}" maxlength="40" required />
+        <button class="btn small primary" type="submit">احفظ</button>
+        <button class="btn small ghost" type="button" data-cancel-rename="1">إلغاء</button>
+      </form>`
+    : `<div class="srv-admin-row${s.hidden ? ' is-hidden' : ''}">
+        <div class="srv-admin-main">
+          <b>${esc(s.name)}</b>
+          <span class="muted">${s.ads ? `${s.ads} إعلان` : 'مفيش إعلانات'}${s.hidden ? ' · مخفي' : ''}</span>
+        </div>
+        <div class="srv-admin-actions">
+          <button class="btn small" data-rename-server="${esc(s.name)}">تعديل</button>
+          <button class="btn small" data-hide-server="${esc(s.name)}" data-hidden="${s.hidden ? '1' : '0'}">${s.hidden ? 'أظهر' : 'خفّي'}</button>
+          <button class="btn small danger" data-remove-server="${esc(s.name)}">امسح</button>
+        </div>
+      </div>`)).join('');
+
+  return `${header()}
+    <h2>إدارة السيرفرات</h2>
+    <p class="muted">أي تغيير هنا بيظهر فورًا في لستة السيرفرات اللي المستخدمين بيختاروا منها.</p>
+    <form id="addServerForm" class="info-card">
+      <h3 class="info-title">ضيف سيرفر</h3>
+      <div class="field"><label for="newServerName">اسم السيرفر</label><input id="newServerName" name="name" maxlength="40" placeholder="اسم السيرفر زي ما هو في اللعبة" required /></div>
+      <div class="actions"><button class="btn primary" type="submit">ضيف السيرفر</button></div>
+    </form>
+    <h3>السيرفرات (${list.length})</h3>
+    ${list.length ? `<div class="srv-admin">${rows}</div>` : '<p class="muted">مفيش سيرفرات لسه. ضيف أول واحد من الفورم فوق.</p>'}
+  `;
 }
 
 function agreementView() {
@@ -672,6 +719,7 @@ function menuView() {
       ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
+      ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
     </div>
@@ -735,6 +783,11 @@ function settingsView() {
         : `<div class="fact-line"><span>العمولة الحالية</span><b>${state.feePct}%</b></div>
            <p class="info-note">العمولة بيغيرها الوسيط المسؤول بس.</p>`}
     </section>
+    ${middle ? `<section class="info-card">
+      <h3 class="info-title">سيرفرات التطبيق</h3>
+      <p class="info-note">ضيف سيرفر جديد أو شيل سيرفر من اللستة اللي المستخدمين بيختاروا منها.</p>
+      <div class="actions"><button class="btn" data-go="adminservers">إدارة السيرفرات</button></div>
+    </section>` : ''}
     <h2>تغيير الباسورد</h2>
     <form id="passwordForm">
       <div class="field"><label for="currentPassword">الباسورد الحالي</label><input id="currentPassword" name="current" type="password" autocomplete="current-password" required /></div>
@@ -1109,7 +1162,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers'];
 
 function render() {
   applyChrome();
@@ -1126,6 +1179,7 @@ function render() {
     menu: menuView,
     account: accountView,
     settings: settingsView,
+    adminservers: adminServersView,
     terms: termsView,
     agreement: agreementView,
     support: supportView,
@@ -1371,6 +1425,7 @@ function go(view) {
   state.error = '';
   stopPolling();
   if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
+  if (view === 'adminservers') loadAdminServers().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
     state.supportMessages = [];
@@ -1633,6 +1688,42 @@ app.addEventListener('click', async (event) => {
     state.kind = 'all';
     return go('offers');
   }
+  if (target.dataset.renameServer) {
+    state.renameServer = target.dataset.renameServer;
+    return render();
+  }
+  if (target.dataset.cancelRename) {
+    state.renameServer = null;
+    return render();
+  }
+  if (target.dataset.hideServer) {
+    const name = target.dataset.hideServer;
+    const wasHidden = target.dataset.hidden === '1';
+    try {
+      const res = await api('/api/admin/servers/hide', { method: 'POST', body: { name, hidden: !wasHidden } });
+      state.adminServers = res.servers || [];
+      await loadAll();
+      render();
+      toast(wasHidden ? 'السيرفر بقى ظاهر.' : 'السيرفر اتحجب.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.removeServer) {
+    const name = target.dataset.removeServer;
+    if (!confirm(`تمسح سيرفر ${name} من اللستة؟`)) return;
+    try {
+      const res = await api('/api/admin/servers/remove', { method: 'POST', body: { name } });
+      state.adminServers = res.servers || [];
+      await loadAll();
+      render();
+      toast('السيرفر اتمسح من اللستة.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
   if (target.dataset.logout) {
     await api('/api/logout', { method: 'POST' });
     state.me = null;
@@ -1734,6 +1825,39 @@ app.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
   state.error = '';
+
+  if (form.id === 'addServerForm') {
+    const name = (form.querySelector('input[name="name"]')?.value || '').trim();
+    if (!name) return;
+    try {
+      const res = await api('/api/admin/servers', { method: 'POST', body: { name } });
+      state.adminServers = res.servers || [];
+      state.renameServer = null;
+      await loadAll();
+      render();
+      toast('السيرفر اتضاف.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+
+  if (form.dataset.renameServerForm) {
+    const from = form.dataset.renameServerForm;
+    const to = (form.querySelector('input[name="name"]')?.value || '').trim();
+    if (!to) return;
+    try {
+      const res = await api('/api/admin/servers/rename', { method: 'POST', body: { from, to } });
+      state.adminServers = res.servers || [];
+      state.renameServer = null;
+      await loadAll();
+      render();
+      toast('اسم السيرفر اتغير.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
 
   if (form.id === 'codeForm') {
     const code = form.code.value.trim();
