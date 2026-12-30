@@ -718,3 +718,7 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .gbtn { display: flex; justify-content: center; margin: 4px 0 6px; }
 .gbtn.locked { opacity: .4; pointer-events: none; filter: grayscale(1); }
 .g-note { text-align: center; margin: 10px 0 8px; font-size: 12.5px; color: #9aa4ae; }
+
+/* email activation code */
+.code-box { margin-top: 14px; }
+.code-box #code { letter-spacing: .5em; font-size: 20px; text-align: center; font-weight: 700; }
