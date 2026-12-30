@@ -266,7 +266,9 @@ function serveStatic(req, res, pathname) {
     return true;
   }
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return false;
-  res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' });
+  const ext2 = path.extname(file);
+  const cache = ['.html', '.js', '.css'].includes(ext2) ? 'no-store' : 'public, max-age=3600';
+  res.writeHead(200, { 'content-type': types[ext2] || 'application/octet-stream', 'cache-control': cache });
   fs.createReadStream(file).pipe(res);
   return true;
 }
