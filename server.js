@@ -322,6 +322,21 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { user: { id: row.id, name: row.name, role: row.role } });
   }
 
+  if (pathname === '/api/password' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const current = String(body.current || '');
+    const next = String(body.next || '');
+    const me = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    if (!me || !checkPassword(current, me.pass_hash)) return json(res, 400, { error: 'الباسورد الحالي غلط.' });
+    if (next.length < 6) return json(res, 400, { error: 'الباسورد الجديد لازم 6 حروف أو أكتر.' });
+    if (next === current) return json(res, 400, { error: 'الباسورد الجديد زي القديم.' });
+    db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(next), user.id);
+    const keep = parseCookies(req).sid;
+    if (keep) db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(user.id, keep);
+    return json(res, 200, { ok: true });
+  }
+
   if (pathname === '/api/logout' && method === 'POST') {
     const token = parseCookies(req).sid;
     if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
