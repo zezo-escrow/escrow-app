@@ -131,6 +131,14 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notices (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'warn',
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  read_at TEXT
+);
 `;
 
 async function initDb() {
@@ -156,6 +164,12 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS agreed_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_ads INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS warn_count INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS warned_at TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_note TEXT');
+  await pool.query('CREATE INDEX IF NOT EXISTS notices_user_idx ON notices (user_id)');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS name TEXT');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS pass_hash TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS email_codes_email_idx ON email_codes (lower(email))');
@@ -287,13 +301,19 @@ async function currentUser(req) {
   if (!token) return null;
   const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!session) return null;
-  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at FROM users WHERE id = ?').get(session.user_id);
+  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, blocked_ads, suspended, warn_count FROM users WHERE id = ?').get(session.user_id);
   if (!row) return null;
+  // الحساب الموقوف بيخرج من كل جلساته، وأي جلسة قديمة بتتلغي.
+  if (row.suspended) {
+    await prep('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+    return null;
+  }
   return {
     id: row.id, name: row.name, role: row.role, created_at: row.created_at,
     photoUrl: row.photo ? `/api/user-photo/${row.id}` : null,
     theme: row.theme || 'dark', lang: row.lang || 'ar',
     phone: row.phone || null, agreedAt: row.agreed_at || null,
+    blockedAds: !!row.blocked_ads, warnCount: Number(row.warn_count || 0),
   };
 }
 
@@ -480,7 +500,14 @@ async function handleApi(req, res, pathname) {
   const method = req.method;
 
   if (pathname === '/api/me' && method === 'GET') {
-    return json(res, 200, { user, feePct: Number(await getSetting('fee_pct', '5')) });
+    const notices = user
+      ? await prep('SELECT id, body, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
+      : [];
+    return json(res, 200, {
+      user,
+      feePct: Number(await getSetting('fee_pct', '5')),
+      notices: notices.map((n) => ({ id: n.id, body: n.body, createdAt: n.created_at, readAt: n.read_at })),
+    });
   }
 
   if (pathname === '/auth/google/start' && method === 'GET') {
@@ -737,6 +764,7 @@ async function handleApi(req, res, pathname) {
         ? await prep('SELECT * FROM users WHERE lower(email) = ?').get(asEmail)
         : await prep('SELECT * FROM users WHERE lower(name) = lower(?)').get(identifier);
     if (!row || !checkPassword(password, row.pass_hash)) return json(res, 401, { error: 'الاسم أو الرقم أو الباسورد غلط.' });
+    if (row.suspended) return json(res, 403, { error: 'الحساب ده موقوف. كلّم المسؤول من صفحة المساعدة والدعم.' });
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
@@ -816,6 +844,7 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/offers' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.blockedAds) return json(res, 403, { error: 'المسؤول منعك من تنزيل إعلانات جديدة. كلّمه من صفحة المساعدة والدعم.', blockedAds: true });
     const body = await readBody(req);
     const kind = body.kind === 'buy' ? 'buy' : 'sell';
     const server = String(body.server || '').trim().slice(0, 40);
@@ -1199,6 +1228,101 @@ async function handleApi(req, res, pathname) {
           .run(user.id, 1, 1, auto, now(), 1, 0);
       }
     }
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/notices/read' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const id = Number(body.id || 0);
+    if (id) await prep('UPDATE notices SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL').run(now(), id, user.id);
+    else await prep('UPDATE notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(now(), user.id);
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/users' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'الحسابات بيشوفها الوسيط المسؤول بس.' });
+    const rows = await prep(`
+      SELECT u.id, u.name, u.role, u.created_at, u.blocked_ads, u.suspended, u.warn_count, u.warned_at, u.admin_note,
+             (SELECT COUNT(*) FROM offers o WHERE o.user_id = u.id) AS ads,
+             (SELECT COUNT(*) FROM orders r WHERE r.seller_id = u.id OR r.buyer_id = u.id) AS orders
+      FROM users u ORDER BY u.id
+    `).all();
+    return json(res, 200, {
+      users: rows.map((r) => ({
+        id: r.id, name: r.name, role: r.role, createdAt: r.created_at,
+        ads: Number(r.ads || 0), orders: Number(r.orders || 0),
+        blockedAds: !!r.blocked_ads, suspended: !!r.suspended,
+        warnCount: Number(r.warn_count || 0), warnedAt: r.warned_at || null,
+        note: r.admin_note || '',
+      })),
+    });
+  }
+
+  if (pathname === '/api/admin/users/warn' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'التحذيرات بيبعتها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const id = Number(body.userId || 0);
+    const text = String(body.body || '').trim().slice(0, 400);
+    if (!text) return json(res, 400, { error: 'اكتب نص التحذير.' });
+    const target = await prep('SELECT id, role FROM users WHERE id = ?').get(id);
+    if (!target) return json(res, 404, { error: 'الحساب مش موجود.' });
+    if (target.role === 'middle') return json(res, 400, { error: 'مش ممكن تحذّر حساب المسؤول.' });
+    await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)').run(id, 'warn', text, now());
+    await prep('UPDATE users SET warn_count = warn_count + 1, warned_at = ? WHERE id = ?').run(now(), id);
+    await prep('INSERT INTO support_messages(user_id, from_admin, auto, body, created_at, read_by_admin, read_by_user) VALUES(?,?,?,?,?,?,?)')
+      .run(id, 1, 0, `تحذير: ${text}`, now(), 1, 0);
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/users/block-ads' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const id = Number(body.userId || 0);
+    const blocked = body.blocked ? 1 : 0;
+    const target = await prep('SELECT id, role FROM users WHERE id = ?').get(id);
+    if (!target) return json(res, 404, { error: 'الحساب مش موجود.' });
+    if (target.role === 'middle') return json(res, 400, { error: 'مش ممكن تمنع حساب المسؤول.' });
+    await prep('UPDATE users SET blocked_ads = ? WHERE id = ?').run(blocked, id);
+    return json(res, 200, { ok: true, blockedAds: !!blocked });
+  }
+
+  if (pathname === '/api/admin/users/suspend' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const id = Number(body.userId || 0);
+    const suspended = body.suspended ? 1 : 0;
+    const target = await prep('SELECT id, role FROM users WHERE id = ?').get(id);
+    if (!target) return json(res, 404, { error: 'الحساب مش موجود.' });
+    if (target.role === 'middle') return json(res, 400, { error: 'مش ممكن توقف حساب المسؤول.' });
+    await prep('UPDATE users SET suspended = ? WHERE id = ?').run(suspended, id);
+    if (suspended) await prep('DELETE FROM sessions WHERE user_id = ?').run(id);
+    return json(res, 200, { ok: true, suspended: !!suspended });
+  }
+
+  if (pathname === '/api/admin/users/note' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const id = Number(body.userId || 0);
+    const note = String(body.note || '').trim().slice(0, 300);
+    const target = await prep('SELECT id FROM users WHERE id = ?').get(id);
+    if (!target) return json(res, 404, { error: 'الحساب مش موجود.' });
+    await prep('UPDATE users SET admin_note = ? WHERE id = ?').run(note || null, id);
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/users/clear-warnings' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const id = Number(body.userId || 0);
+    await prep('UPDATE users SET warn_count = 0, warned_at = NULL WHERE id = ?').run(id);
+    await prep("DELETE FROM notices WHERE user_id = ? AND kind = 'warn'").run(id);
     return json(res, 200, { ok: true });
   }
 
