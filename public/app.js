@@ -399,11 +399,13 @@ function offerView() {
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
     ${mine
-      ? '<div class="note">ده إعلانك. مستني حد يفتح عليه أوردر.</div>'
+      ? `<div class="note">ده إعلانك. مستني حد يفتح عليه أوردر.</div>
+      <div class="actions"><button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان</button></div>`
       : !state.me
         ? '<div class="actions"><button class="btn primary" data-go="auth">سجل دخول عشان تفتح أوردر</button></div>'
         : state.me?.role === 'middle'
-        ? '<div class="note">انت الوسيط، فمش بتفتح أوردرات. افتحها من حساب البايع أو المشتري.</div>'
+        ? `<div class="note">انت الوسيط، فمش بتفتح أوردرات. افتحها من حساب البايع أو المشتري.</div>
+        <div class="actions"><button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان (مسؤول)</button></div>`
         : available <= 0
         ? '<div class="note">الإعلان خلص، مفيش كمية متاحة.</div>'
         : `<div class="field">
@@ -814,6 +816,20 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       state.error = error.message;
       render();
+    }
+    return;
+  }
+  if (target.dataset.deleteOffer) {
+    const id = Number(target.dataset.deleteOffer);
+    if (!confirm('تمسح الإعلان؟ مش هينفع ترجعه.')) return;
+    try {
+      await api(`/api/offers/${id}`, { method: 'DELETE' });
+      await loadAll();
+      state.selectedOffer = null;
+      toast('الإعلان اتمسح.');
+      go('home');
+    } catch (error) {
+      toast(error.message);
     }
     return;
   }
