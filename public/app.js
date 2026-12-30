@@ -1,0 +1,803 @@
+'use strict';
+
+const state = {
+  me: null,
+  feePct: 5,
+  view: 'home',
+  authMode: 'login',
+  offers: [],
+  orders: [],
+  order: null,
+  messages: [],
+  selectedOffer: null,
+  query: '',
+  kind: 'all',
+  server: null,
+  photo: null,
+  error: '',
+  busy: false,
+};
+
+const STATUS_STEPS = [
+  { key: 'requested', label: 'طلب جديد، مستني السلك' },
+  { key: 'silk', label: 'السلك محجوز عند الوسيط' },
+  { key: 'paid', label: 'الفلوس اتأكدت' },
+  { key: 'done', label: 'تم التسليم' },
+];
+const STATUS_LABEL = { requested: 'طلب جديد', silk: 'السلك محجوز', paid: 'الدفع اتأكد', done: 'تم التسليم', canceled: 'ملغي' };
+const NEXT = { requested: 'silk', silk: 'paid', paid: 'done' };
+const NEXT_LABEL = { silk: 'استلمت السلك في اللعبة', paid: 'الفلوس اتأكدت', done: 'سلّمت السلك للمشتري' };
+
+const app = document.getElementById('app');
+const toastEl = document.getElementById('toast');
+let pollTimer = null;
+
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (value) => `${Number(value).toLocaleString('en-US')} ج.م`;
+const dayOf = (iso) => new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long' }).format(new Date(iso));
+const kindLabel = (kind) => (kind === 'buy' ? 'بيشتري سلك' : 'بيبيع سلك');
+
+function timeAgo(iso) {
+  const diff = Date.now() - new Date(iso).getTime();
+  const minutes = Math.round(diff / 60000);
+  if (minutes < 1) return 'دلوقتي';
+  if (minutes < 60) return `قبل ${minutes} دقيقة`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `قبل ${hours} ساعة`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `قبل ${days} يوم`;
+  return dayOf(iso);
+}
+
+function toast(text) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  setTimeout(() => toastEl.classList.remove('show'), 2600);
+}
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'حصل خطأ، جرب تاني.');
+  return data;
+}
+
+const TABS = [
+  { view: 'home', label: 'الرئيسية', icon: 'home' },
+  { view: 'how', label: 'الشرح', icon: 'book' },
+  { view: 'offers', label: 'الإعلانات', icon: 'list' },
+  { view: 'servers', label: 'السيرفرات', icon: 'server' },
+  { view: 'menu', label: 'القائمة', icon: 'menu' },
+];
+
+const ICONS = {
+  home: '<path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/>',
+  book: '<path d="M5 5h6a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H5z"/><path d="M19 5h-5"/>',
+  list: '<path d="M8 6h11"/><path d="M8 12h11"/><path d="M8 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
+  server: '<rect x="4" y="5" width="16" height="6" rx="2"/><rect x="4" y="13" width="16" height="6" rx="2"/><path d="M8 8h.01M8 16h.01"/>',
+  menu: '<path d="M5 7h14"/><path d="M5 12h14"/><path d="M5 17h14"/>',
+};
+
+function tabbar() {
+  return `<nav class="tabbar" aria-label="أقسام التطبيق">${TABS.map((tab) => `
+    <button class="tab ${state.view === tab.view ? 'is-active' : ''}" data-go="${tab.view}" aria-label="${tab.label}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[tab.icon]}</svg>
+      <span>${tab.label}</span>
+    </button>`).join('')}</nav>`;
+}
+
+function chips() {
+  return `<nav class="chips" aria-label="تنقل سريع">${TABS.map((tab) => `
+    <button class="chip ${state.view === tab.view ? 'is-active' : ''}" data-go="${tab.view}">${tab.label}</button>`).join('')}</nav>`;
+}
+
+function header() {
+  return `<header>
+    <h1>وساطة السلك</h1>
+    <p class="fact">${state.me ? `مسجل باسم ${esc(state.me.name)}` : '<button class="chip" data-go="auth">دخول / حساب جديد</button>'}</p>
+  </header>`;
+}
+
+function authView() {
+  const isLogin = state.authMode === 'login';
+  return `<div class="auth">
+    <h1>وساطة السلك</h1>
+    <p class="muted" style="text-align:center">سجل حسابك عشان تنشر إعلانك، وتتابع معاملاتك، وتكلم البايع والمشتري والوسيط في نفس الأوردر.</p>
+    <div class="seg" style="margin-top:18px">
+      <button class="${isLogin ? 'on' : ''}" data-auth="login">تسجيل دخول</button>
+      <button class="${isLogin ? '' : 'on'}" data-auth="register">حساب جديد</button>
+    </div>
+    <form id="authForm">
+      <div class="field">
+        <label for="name">الاسم أو النك</label>
+        <input id="name" name="name" autocomplete="username" required />
+      </div>
+      <div class="field">
+        <label for="password">الباسورد</label>
+        <input id="password" name="password" type="password" autocomplete="${isLogin ? 'current-password' : 'new-password'}" required />
+      </div>
+      ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
+      <div class="actions">
+        <button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>${isLogin ? 'دخول' : 'إنشاء الحساب'}</button>
+      </div>
+    </form>
+    <p class="muted">أول حساب بيتعمل بيبقى الوسيط المسؤول عن التطبيق.</p>
+    <div class="actions"><button class="btn" data-go="home">رجوع للسوق</button></div>
+  </div>`;
+}
+
+function thumb(offer) {
+  return offer.photoUrl
+    ? `<span class="thumb"><img src="${esc(offer.photoUrl)}" alt="صورة الإعلان" loading="lazy" /></span>`
+    : `<span class="thumb ph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m5 17 5-4 3 2 3-3 3 3"/></svg></span>`;
+}
+
+function listingCard(offer) {
+  return `<button class="listing" data-offer="${offer.id}">
+    ${thumb(offer)}
+    <span class="listing-body">
+      <span class="listing-amount">${Number(offer.amount).toLocaleString('en-US')} سلك</span>
+      <span class="listing-price">${money(offer.price)}</span>
+      <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
+      <span class="listing-meta">${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
+    </span>
+  </button>`;
+}
+
+function adsLabel(n) {
+  if (n === 1) return 'إعلان واحد';
+  if (n === 2) return 'إعلانين';
+  if (n <= 10) return `${n} إعلانات`;
+  return `${n} إعلان`;
+}
+
+function matches(offer) {
+  if (state.kind !== 'all' && offer.kind !== state.kind) return false;
+  if (state.server && offer.server !== state.server) return false;
+  const query = state.query.trim().toLowerCase();
+  if (!query) return true;
+  return [offer.server, offer.seller, String(offer.amount), String(offer.price), offer.contact]
+    .join(' ').toLowerCase().includes(query);
+}
+
+function filterBar() {
+  const servers = [...new Set(state.offers.map((o) => o.server))];
+  return `<div class="filters">
+    <button class="fchip ${state.kind === 'all' ? 'on' : ''}" data-filter-kind="all">الكل</button>
+    <button class="fchip ${state.kind === 'sell' ? 'on' : ''}" data-filter-kind="sell">بيع سلك</button>
+    <button class="fchip ${state.kind === 'buy' ? 'on' : ''}" data-filter-kind="buy">شراء سلك</button>
+    ${servers.map((server) => `<button class="fchip ${state.server === server ? 'on' : ''}" data-filter-server="${esc(server)}">${esc(server)}</button>`).join('')}
+  </div>`;
+}
+
+function listBlock() {
+  const items = state.offers.filter(matches);
+  return `${filterBar()}
+    <p class="result-count">${adsLabel(items.length)}</p>
+    <div class="listings">${items.length ? items.map(listingCard).join('') : '<p class="muted">مفيش إعلانات مطابقة. جرب كلمة تانية أو غيّر الفلتر.</p>'}</div>`;
+}
+
+function searchBlock() {
+  return `<div class="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+    <input id="searchInput" type="search" placeholder="دور على سيرفر أو سعر أو بايع" value="${esc(state.query)}" />
+  </div>`;
+}
+
+function fab() {
+  return `<button class="fab" data-go="new" aria-label="أضف إعلان">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    <span>أضف إعلان</span>
+  </button>`;
+}
+
+function homeView() {
+  const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled');
+  return `${header()}
+    <h2 class="sr-title">السوق</h2>
+    ${searchBlock()}
+    <div id="listBlock">${listBlock()}</div>
+    ${open.length ? `<button class="strip" data-go="orders">
+        <span>عندك ${open.length} أوردر مفتوح</span>
+        <span class="strip-cta">تابع</span>
+      </button>` : ''}
+    ${fab()}`;
+}
+
+function offersView() {
+  return `${header()}${chips()}
+    <h2 class="sr-title">كل الإعلانات</h2>
+    ${searchBlock()}
+    <div id="listBlock">${listBlock()}</div>
+    ${fab()}`;
+}
+
+function updateList() {
+  const block = document.getElementById('listBlock');
+  if (block) block.innerHTML = listBlock();
+}
+
+function serversView() {
+  const servers = [...new Set(state.offers.map((o) => o.server))];
+  const all = [...new Set(['The Grind', 'Electus', ...servers])];
+  return `${header()}${chips()}
+    <h2>السيرفرات اللي هنتعامل فيها</h2>
+    <p>السيرفرات اللي الوساطة شغالة عليها دلوقتي. الإعلان لازم يكون على واحد منها.</p>
+    ${all.map((name) => {
+      const count = state.offers.filter((o) => o.server === name).length;
+      return `<button class="card" data-filter-server-jump="${esc(name)}">
+        <span class="row"><span class="title">${esc(name)}</span><span class="status">${adsLabel(count)}</span></span>
+        <span class="meta">${count ? 'شغال عليه إعلانات' : 'متاح للوساطة'}</span>
+      </button>`;
+    }).join('')}
+    <div class="note"><strong>اللستة مبدئية</strong> هتضيف وتشيل سيرفرات من الإعدادات في التحديث الجاي.</div>`;
+}
+
+function howView() {
+  return `${header()}${chips()}
+    <h2>شرح طريقة البيع والشراء</h2>
+    <p>الشغل كله بيمشي في أوردر واحد بكود، والأوردر ده بيجمع تلاتة: البايع، المشتري، والوسيط. كل خطوة بتتعلّم على الأوردر عشان الكل يشوفها.</p>
+
+    <h3>اللي بيعمل البايع</h3>
+    <ol class="steps">
+      <li class="done"><span class="dot"></span><span>ينشر إعلان: بيع أو شراء، السيرفر، كمية السلك، السعر الكلي، ووسيلة تواصل.</span></li>
+      <li class="done"><span class="dot"></span><span>يستنى الطرف التاني يفتح أوردر على إعلانه.</span></li>
+      <li class="done"><span class="dot"></span><span>يسلّم السلك للوسيط جوه اللعبة على اسمه، ويقول الكود في الشات.</span></li>
+      <li class="done"><span class="dot"></span><span>يستنى الوسيط يأكد الدفع والتسليم، ويستلم فلوسه بعد خصم العمولة.</span></li>
+    </ol>
+
+    <h3>اللي بيعمل المشتري</h3>
+    <ol class="steps">
+      <li class="done"><span class="dot"></span><span>يدور على إعلان بيع مناسب، أو ينشر إعلان شراء بالكمية والسعر اللي يريحه.</span></li>
+      <li class="done"><span class="dot"></span><span>يفتح أوردر، وياخد كود، ويقوله للوسيط في الشات.</span></li>
+      <li class="done"><span class="dot"></span><span>يستنى الوسيط يقول إن السلك اتحجز، بعدها يحوّل الفلوس ويبعت إثبات التحويل في الشات.</span></li>
+      <li class="done"><span class="dot"></span><span>يستلم السلك جوه اللعبة، ويأكد إنه وصله.</span></li>
+    </ol>
+
+    <h3>اللي بيعمله الوسيط</h3>
+    <ol class="steps">
+      <li class="done"><span class="dot"></span><span>يفتح الأوردر، ويتأكد إن الطرفين متفقين على الكمية والسعر.</span></li>
+      <li class="done"><span class="dot"></span><span>يستلم السلك من البايع جوه اللعبة، ويعلّم «السلك محجوز».</span></li>
+      <li class="done"><span class="dot"></span><span>يتأكد إن فلوس المشتري وصلت، ويعلّم «الدفع اتأكد».</span></li>
+      <li class="done"><span class="dot"></span><span>يسلّم السلك للمشتري، ويعلّم «تم التسليم»، وبعدها يبعت للبايع صافي المبلغ.</span></li>
+    </ol>
+
+    <h3>ترتيب الأوردر</h3>
+    <p>طلب جديد ← السلك محجوز ← الدفع اتأكد ← تم التسليم. الكود زي <bdi>ZM-4K7Q</bdi> هو اللي بيتقال في الشات، وبيثبت إن الكلام على نفس الأوردر.</p>
+
+    <div class="note"><strong>قواعد مهمة</strong>
+      مفيش تسليم سلك ولا تحويل فلوس قبل ما الأوردر يتفتح. أي اتفاق بره الأوردر مش مغطي. العمولة ${state.feePct} بالميّة وبتتحسب وقت فتح الأوردر وبتفضل ثابتة عليه.
+    </div>
+
+    <div class="actions">
+      <button class="btn primary" data-go="offers">شوف الإعلانات</button>
+      <button class="btn" data-go="new">انشر إعلان</button>
+    </div>`;
+}
+
+function menuView() {
+  return `${header()}${chips()}
+    <h2>القائمة</h2>
+    <button class="card" data-go="account"><span class="row"><span class="title">حسابي</span><span class="status">${esc(state.me?.name || '')}</span></span><span class="meta">بياناتك وتسجيل الخروج</span></button>
+    <button class="card" data-go="settings"><span class="row"><span class="title">إعدادات التطبيق</span><span class="status">عمولة ${state.feePct} بالميّة</span></span><span class="meta">العمولة والمعاملات</span></button>
+    <button class="card" data-go="terms"><span class="row"><span class="title">الشروط والأحكام</span><span class="status">مسودة</span></span><span class="meta">نص مبدئي للمراجعة</span></button>
+    <button class="card" data-go="support"><span class="row"><span class="title">التواصل مع الدعم</span><span class="status">لسه</span></span><span class="meta">قناة الدعم هتتضاف</span></button>`;
+}
+
+function accountView() {
+  return `${header()}${chips()}
+    <h2>حسابي</h2>
+    <dl class="facts">
+      <div><dt>الاسم</dt><dd>${esc(state.me?.name || '')}</dd></div>
+      <div><dt>الدور</dt><dd>${state.me?.role === 'middle' ? 'وسيط مسؤول' : 'مستخدم'}</dd></div>
+      <div><dt>تاريخ التسجيل</dt><dd>${state.me?.created_at ? dayOf(state.me.created_at) : ''}</dd></div>
+    </dl>
+    <div class="actions"><button class="btn" data-logout="1">تسجيل الخروج</button></div>
+    <p class="muted">الحساب بيشوف كل الأوردرات اللي ليه فيها، سواء بايع أو مشتري أو الوسيط.</p>`;
+}
+
+function settingsView() {
+  const middle = state.me?.role === 'middle';
+  return `${header()}${chips()}
+    <h2>إعدادات التطبيق</h2>
+    ${middle ? `<div class="field"><label for="fee">عمولة الوسيط، بالميّة</label><input id="fee" inputmode="numeric" value="${state.feePct}" /></div>
+    <div class="actions"><button class="btn primary" data-save-fee="1">احفظ العمولة</button></div>`
+    : '<p class="muted">العمولة بيغيرها الوسيط المسؤول بس.</p>'}
+    <h2>معاملاتي</h2>
+    ${ordersList(state.orders)}`;
+}
+
+function termsView() {
+  return `${header()}${chips()}
+    <h2>الشروط والأحكام</h2>
+    <div class="note"><strong>مسودة للمراجعة</strong> الكلام ده مبدئي، مش شروط قانونية معتمدة.</div>
+    <p>الوسيط بيستلم السلك والفلوس ويسلّم بعد التأكيد، ومش طرف في ملكية السلك.</p>
+    <p>العمولة بتتحسب وقت فتح الأوردر وبتتخصم من مبلغ البايع. لو الأوردر اتلغى قبل التسليم، السلك يرجع للبايع والفلوس ترجع للمشتري.</p>
+    <p>أي اتفاق بره الأوردر مش مسؤولية التطبيق، والحظر أو المخالفات جوه اللعبة مسؤولية اللاعب.</p>`;
+}
+
+function supportView() {
+  return `${header()}${chips()}
+    <h2>التواصل مع الدعم</h2>
+    <div class="note"><strong>لسه بيتجهز</strong> مفيش قناة دعم رسمية لحد دلوقتي. هيتضاف هنا رقم واتساب ولينك ديسكورد.</div>
+    <p>في الشغل الحقيقي، الدعم هيكون من جوه الأوردر نفسه عشان المحادثة تفضل مربوطة بالطلب.</p>`;
+}
+
+function newOfferView() {
+  return `${header()}
+    <h2>أضف إعلان</h2>
+    <p class="muted">الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل.</p>
+    <div class="seg" id="kindSeg">
+      <button class="on" data-kind="sell">بيبيع سلك</button>
+      <button data-kind="buy">بيشتري سلك</button>
+    </div>
+    <form id="offerForm">
+      <div class="photo-pick">
+        <div id="photoPreview" class="photo-preview ${state.photo ? 'has' : ''}">${state.photo ? `<img src="${state.photo}" alt="معاينة الصورة" />` : '<span>صورة الإعلان (اختياري)</span>'}</div>
+        <label class="btn" for="photoInput">اختار صورة</label>
+        <input id="photoInput" type="file" accept="image/*" hidden />
+        ${state.photo ? '<button type="button" class="btn ghost" data-remove-photo="1">شيل الصورة</button>' : ''}
+      </div>
+      <div class="field"><label for="server">السيرفر</label><input id="server" name="server" value="The Grind" required /></div>
+      <div class="field"><label for="amount">الكمية، سلك</label><input id="amount" name="amount" inputmode="numeric" required /></div>
+      <div class="field"><label for="price">السعر الكلي، جنيه</label><input id="price" name="price" inputmode="numeric" required /></div>
+      <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" required /></div>
+      <div class="field"><label for="note">ملاحظة (اختياري)</label><textarea id="note" name="note" rows="2"></textarea></div>
+      ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
+      <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>انشر الإعلان</button></div>
+    </form>`;
+}
+
+function offerView() {
+  const offer = state.selectedOffer;
+  if (!offer) return `${header()}<p class="muted">اختار إعلان الأول.</p>`;
+  const mine = offer.ownerId === state.me?.id;
+  return `${header()}
+    <h2>${esc(kindLabel(offer.kind))} · ${esc(offer.server)}</h2>
+    ${offer.photoUrl ? `<div class="offer-photo"><img src="${esc(offer.photoUrl)}" alt="صورة الإعلان" /></div>` : ''}
+    <dl class="facts">
+      <div><dt>السيرفر</dt><dd>${esc(offer.server)}</dd></div>
+      <div><dt>الكمية</dt><dd>${Number(offer.amount).toLocaleString('en-US')} سلك</dd></div>
+      <div><dt>السعر</dt><dd>${money(offer.price)}</dd></div>
+      <div><dt>سعر الألف</dt><dd>${money((offer.price / offer.amount) * 1000)}</dd></div>
+      <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
+      <div><dt>التواصل</dt><dd>${esc(offer.contact)}</dd></div>
+      <div><dt>نزل</dt><dd>${esc(timeAgo(offer.createdAt))}</dd></div>
+    </dl>
+    ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
+    ${mine
+      ? '<div class="note">ده إعلانك. مستني حد يفتح عليه أوردر.</div>'
+      : !state.me
+        ? '<div class="actions"><button class="btn primary" data-go="auth">سجل دخول عشان تفتح أوردر</button></div>'
+        : state.me?.role === 'middle'
+        ? '<div class="note">انت الوسيط، فمش بتفتح أوردرات. افتحها من حساب البايع أو المشتري.</div>'
+        : `<div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>افتح أوردر على الإعلان</button></div>`}
+    ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
+}
+
+function ordersList(items) {
+  if (!items.length) return '<p class="muted">مفيش أوردرات لسه.</p>';
+  return items.map((order) => `
+    <button class="card" data-order="${order.id}">
+      <span class="row">
+        <span class="title">${esc(order.code)} · ${Number(order.amount).toLocaleString('en-US')} سلك</span>
+        <span class="${order.status === 'done' ? 'price' : 'status'}">${STATUS_LABEL[order.status]}</span>
+      </span>
+      <span class="meta">${esc(order.server)} · ${money(order.price)} · ${esc(kindLabel(order.kind))}</span>
+    </button>`).join('');
+}
+
+function ordersView() {
+  return `${header()}${chips()}
+    <h2>كل الأوردرات</h2>
+    ${ordersList(state.orders)}`;
+}
+
+function orderView() {
+  const order = state.order;
+  if (!order) return `${header()}<p class="muted">اختار أوردر الأول.</p>`;
+  const stepIndex = STATUS_STEPS.findIndex((s) => s.key === order.status);
+  const isMiddle = order.middle.id === state.me?.id;
+  const next = NEXT[order.status];
+  const mine = (id) => id === state.me?.id;
+  return `${header()}
+    <h2>أوردر ${esc(order.code)}</h2>
+    <p class="code" dir="ltr">${esc(order.code)}</p>
+    <p class="muted">${esc(kindLabel(order.kind))} · ${esc(order.server)} · اتفتح ${dayOf(order.createdAt)}</p>
+    <ol class="steps">
+      ${order.status === 'canceled'
+        ? '<li class="done"><span class="dot"></span><span>الأوردر ملغي</span></li>'
+        : STATUS_STEPS.map((step, index) => `<li class="${index <= stepIndex ? 'done' : ''}"><span class="dot"></span><span>${step.label}</span></li>`).join('')}
+    </ol>
+    <dl class="facts">
+      <div><dt>الكمية</dt><dd>${Number(order.amount).toLocaleString('en-US')} سلك</dd></div>
+      <div><dt>السعر</dt><dd>${money(order.price)}</dd></div>
+      <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${money(order.fee)}</dd></div>
+      <div><dt>صافي البايع</dt><dd>${money(order.netToSeller)}</dd></div>
+      <div><dt>البايع</dt><dd>${esc(order.seller.name)}${mine(order.seller.id) ? ' (انت)' : ''}</dd></div>
+      <div><dt>المشتري</dt><dd>${esc(order.buyer.name)}${mine(order.buyer.id) ? ' (انت)' : ''}</dd></div>
+      <div><dt>الوسيط</dt><dd>${esc(order.middle.name)}${isMiddle ? ' (انت)' : ''}</dd></div>
+    </dl>
+    ${next && isMiddle ? `<div class="actions"><button class="btn primary" data-status="${next}">${NEXT_LABEL[next]}</button></div>` : ''}
+    ${next && !isMiddle ? '<p class="muted">الوسيط هو اللي بيحرك الخطوات.</p>' : ''}
+    ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${money(order.fee)} وصافي البايع ${money(order.netToSeller)}.</p>` : ''}
+    ${order.status !== 'done' && order.status !== 'canceled'
+      ? `<div class="actions"><button class="btn ghost" data-status="canceled">إلغاء الأوردر</button></div>` : ''}
+    ${chatBlock()}
+    <div class="actions"><button class="btn" data-go="orders">كل الأوردرات</button></div>`;
+}
+
+function chatBlock() {
+  return `<section class="chat" aria-label="شات الأوردر">
+    <h3>شات الأوردر</h3>
+    <p class="muted">البايع والمشتري والوسيط بس اللي بيشوفوا الشات ده.</p>
+    <div class="messages" id="messages">
+      ${state.messages.length
+        ? state.messages.map((m) => `<div class="msg ${m.userId === state.me?.id ? 'mine' : ''}"><span class="who">${esc(m.user)}</span><span class="body">${esc(m.body)}</span></div>`).join('')
+        : '<p class="muted">مفيش رسايل لسه. ابدأ بالكود والاتفاق.</p>'}
+    </div>
+    <form id="chatForm">
+      <input id="chatInput" placeholder="اكتب رسالة" autocomplete="off" maxlength="1000" />
+      <button class="btn primary" type="submit">ابعت</button>
+    </form>
+  </section>`;
+}
+
+const GATED_VIEWS = ['new', 'order', 'orders', 'account', 'settings'];
+
+function render() {
+  if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
+    app.innerHTML = authView();
+    return;
+  }
+  const views = {
+    home: homeView,
+    how: howView,
+    offers: offersView,
+    servers: serversView,
+    menu: menuView,
+    account: accountView,
+    settings: settingsView,
+    terms: termsView,
+    support: supportView,
+    new: newOfferView,
+    offer: offerView,
+    orders: ordersView,
+    order: orderView,
+  };
+  const body = (views[state.view] || homeView)();
+  const withTabs = ['home', 'how', 'offers', 'servers', 'menu'].includes(state.view);
+  app.innerHTML = withTabs ? `${body}${tabbar()}` : `<div style="margin-bottom:8px"><button class="btn" data-back="1">رجوع</button></div>${body}${tabbar()}`;
+  if (state.view === 'order') {
+    const box = document.getElementById('messages');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+  if (state.view === 'new') attachPhoto();
+}
+
+function attachPhoto() {
+  const input = document.getElementById('photoInput');
+  if (!input) return;
+  input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    state.photo = await shrink(file);
+    const box = document.getElementById('photoPreview');
+    if (box) {
+      box.classList.add('has');
+      box.innerHTML = `<img src="${state.photo}" alt="معاينة الصورة" />`;
+    }
+    if (!document.querySelector('[data-remove-photo]')) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost';
+      remove.dataset.removePhoto = '1';
+      remove.textContent = 'شيل الصورة';
+      document.querySelector('.photo-pick')?.appendChild(remove);
+    }
+  });
+}
+
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 900;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = () => reject(new Error('صورة غير مقروءة'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('مش قادر أقرا الصورة'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function loadAll() {
+  const offers = await api('/api/offers');
+  state.offers = offers.offers;
+  if (!state.me) {
+    state.orders = [];
+    return;
+  }
+  try {
+    const orders = await api('/api/orders');
+    state.orders = orders.orders;
+  } catch {
+    state.orders = [];
+  }
+}
+
+async function boot() {
+  try {
+    const me = await api('/api/me');
+    state.me = me.user;
+    state.feePct = me.feePct;
+  } catch {
+    state.me = null;
+  }
+  await loadAll().catch(() => {});
+  render();
+}
+
+function go(view) {
+  if (!state.me && GATED_VIEWS.includes(view)) {
+    state.view = 'auth';
+    state.authMode = 'login';
+    state.error = '';
+    stopPolling();
+    render();
+    return;
+  }
+  state.view = view;
+  state.error = '';
+  stopPolling();
+  if (view === 'orders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
+  render();
+  if (view === 'order') startPolling();
+}
+
+function stopPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(async () => {
+    if (state.view !== 'order' || !state.order) return;
+    try {
+      const since = state.messages.length ? state.messages[state.messages.length - 1].id : 0;
+      const [msgs, ord] = await Promise.all([
+        api(`/api/orders/${state.order.id}/messages?since=${since}`),
+        api(`/api/orders/${state.order.id}`),
+      ]);
+      let changed = false;
+      if (msgs.messages.length) {
+        state.messages = [...state.messages, ...msgs.messages];
+        changed = true;
+      }
+      if (ord.order.status !== state.order.status) {
+        state.order = ord.order;
+        changed = true;
+      }
+      if (changed) render();
+    } catch {
+      /* quiet */
+    }
+  }, 4000);
+}
+
+app.addEventListener('input', (event) => {
+  if (event.target.id === 'searchInput') {
+    state.query = event.target.value;
+    updateList();
+  }
+});
+
+app.addEventListener('click', async (event) => {
+  const target = event.target.closest('button');
+  if (!target) return;
+
+  if (target.dataset.go) return go(target.dataset.go);
+  if (target.dataset.back) return go('home');
+  if (target.dataset.auth) {
+    state.authMode = target.dataset.auth;
+    state.error = '';
+    return render();
+  }
+  if (target.dataset.kind) {
+    document.querySelectorAll('#kindSeg button').forEach((b) => b.classList.toggle('on', b === target));
+    return;
+  }
+  if (target.dataset.removePhoto) {
+    state.photo = null;
+    const box = document.getElementById('photoPreview');
+    if (box) {
+      box.classList.remove('has');
+      box.innerHTML = '<span>صورة الإعلان (اختياري)</span>';
+    }
+    target.remove();
+    return;
+  }
+  if (target.dataset.filterKind) {
+    state.kind = target.dataset.filterKind;
+    document.querySelectorAll('[data-filter-kind]').forEach((b) => b.classList.toggle('on', b === target));
+    updateList();
+    return;
+  }
+  if (target.dataset.filterServer) {
+    state.server = state.server === target.dataset.filterServer ? null : target.dataset.filterServer;
+    document.querySelectorAll('[data-filter-server]').forEach((b) => b.classList.toggle('on', b.dataset.filterServer === state.server));
+    updateList();
+    return;
+  }
+  if (target.dataset.filterServerJump) {
+    state.server = target.dataset.filterServerJump;
+    state.kind = 'all';
+    return go('offers');
+  }
+  if (target.dataset.logout) {
+    await api('/api/logout', { method: 'POST' });
+    state.me = null;
+    state.orders = [];
+    state.view = 'home';
+    await loadAll().catch(() => {});
+    return render();
+  }
+  if (target.dataset.offer) {
+    const id = Number(target.dataset.offer);
+    const found = state.offers.find((o) => o.id === id);
+    if (found) {
+      state.selectedOffer = found;
+      return go('offer');
+    }
+  }
+  if (target.dataset.openOrder) {
+    const offerId = Number(target.dataset.openOrder);
+    target.disabled = true;
+    try {
+      const { order } = await api('/api/orders', { method: 'POST', body: { offerId } });
+      await loadAll();
+      state.order = order;
+      state.messages = [];
+      go('order');
+      await refreshMessages();
+    } catch (error) {
+      state.error = error.message;
+      render();
+    }
+    return;
+  }
+  if (target.dataset.order) {
+    const id = Number(target.dataset.order);
+    try {
+      const { order } = await api(`/api/orders/${id}`);
+      state.order = order;
+      state.messages = [];
+      go('order');
+      await refreshMessages();
+    } catch (error) {
+      state.error = error.message;
+      render();
+    }
+    return;
+  }
+  if (target.dataset.status) {
+    const status = target.dataset.status;
+    if (status === 'canceled' && !confirm('متأكد إنك عايز تلغي الأوردر؟')) return;
+    try {
+      const { order } = await api(`/api/orders/${state.order.id}/status`, { method: 'POST', body: { status } });
+      state.order = order;
+      await loadAll();
+      render();
+      toast('الأوردر اتحدّث.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.saveFee) {
+    const value = Number(document.getElementById('fee')?.value);
+    try {
+      const res = await api('/api/settings', { method: 'POST', body: { feePct: value } });
+      state.feePct = res.feePct;
+      toast('العمولة اتحدثت.');
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
+  }
+});
+
+app.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  state.error = '';
+
+  if (form.id === 'authForm') {
+    const name = form.name.value.trim();
+    const password = form.password.value;
+    state.busy = true;
+    render();
+    try {
+      const path = state.authMode === 'login' ? '/api/login' : '/api/register';
+      const { user } = await api(path, { method: 'POST', body: { name, password } });
+      state.me = user;
+      const me = await api('/api/me');
+      state.feePct = me.feePct;
+      await loadAll();
+      state.busy = false;
+      state.view = 'home';
+      render();
+    } catch (error) {
+      state.busy = false;
+      state.error = error.message;
+      render();
+    }
+    return;
+  }
+
+  if (form.id === 'offerForm') {
+    const kind = document.querySelector('#kindSeg button.on')?.dataset.kind || 'sell';
+    const payload = {
+      kind,
+      server: form.server.value.trim(),
+      amount: Number(form.amount.value),
+      price: Number(form.price.value),
+      contact: form.contact.value.trim(),
+      note: form.note.value.trim(),
+      photo: state.photo,
+    };
+    state.busy = true;
+    try {
+      await api('/api/offers', { method: 'POST', body: payload });
+      await loadAll();
+      state.busy = false;
+      state.photo = null;
+      state.view = 'offers';
+      render();
+      toast('الإعلان اتنشر.');
+    } catch (error) {
+      state.busy = false;
+      state.error = error.message;
+      render();
+    }
+    return;
+  }
+
+  if (form.id === 'chatForm') {
+    const input = document.getElementById('chatInput');
+    const body = input.value.trim();
+    if (!body) return;
+    input.value = '';
+    try {
+      const { message } = await api(`/api/orders/${state.order.id}/messages`, { method: 'POST', body: { body } });
+      state.messages = [...state.messages, message];
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
+  }
+});
+
+async function refreshMessages() {
+  if (!state.order) return;
+  const { messages } = await api(`/api/orders/${state.order.id}/messages?since=0`);
+  state.messages = messages;
+  render();
+}
+
+boot();
