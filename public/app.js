@@ -358,7 +358,7 @@ function listBlock() {
   const items = state.offers.filter(matches);
   return `${filterBar()}
     <p class="result-count">${adsLabel(items.length)}</p>
-    <div class="listings">${items.length ? items.map(listingCard).join('') : '<p class="muted">مفيش إعلانات مطابقة. جرب كلمة تانية أو غيّر الفلتر.</p>'}</div>`;
+    <div class="listings">${items.length ? items.map(listingCard).join('') : `<p class="muted">${state.offers.length ? 'مفيش إعلانات مطابقة. جرب كلمة تانية أو غيّر الفلتر.' : 'مفيش إعلانات لسه. انشر إعلانك وابدا الوساطة.'}</p>`}</div>`;
 }
 
 function searchBlock() {
