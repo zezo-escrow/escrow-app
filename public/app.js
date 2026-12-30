@@ -367,15 +367,28 @@ function menuView() {
 }
 
 function accountView() {
-  return `${header()}${chips()}
-    <h2>حسابي</h2>
-    <dl class="facts">
-      <div><dt>الاسم</dt><dd>${esc(state.me?.name || '')}</dd></div>
-      <div><dt>الدور</dt><dd>${state.me?.role === 'middle' ? 'وسيط مسؤول' : 'مستخدم'}</dd></div>
-      <div><dt>تاريخ التسجيل</dt><dd>${state.me?.created_at ? dayOf(state.me.created_at) : ''}</dd></div>
-    </dl>
-    <div class="actions"><button class="btn" data-logout="1">تسجيل الخروج</button></div>
-    <p class="muted">الحساب بيشوف كل الأوردرات اللي ليه فيها، سواء بايع أو مشتري أو الوسيط.</p>`;
+  const name = state.me?.name || '';
+  const initial = name ? name.trim().charAt(0).toUpperCase() : 'ز';
+  const middle = state.me?.role === 'middle';
+  const since = state.me?.created_at ? dayOf(state.me.created_at) : '—';
+  return `${header()}
+    <section class="profile-card">
+      <span class="avatar lg">${esc(initial)}</span>
+      <div class="profile-meta">
+        <strong>${esc(name)}</strong>
+        <span class="profile-badge">${middle ? 'وسيط مسؤول' : 'مستخدم'}</span>
+      </div>
+    </section>
+    <div class="card static facts-card">
+      <div class="fact-line"><span>الاسم</span><b>${esc(name)}</b></div>
+      <div class="fact-line"><span>الدور</span><b>${middle ? 'وسيط مسؤول' : 'مستخدم'}</b></div>
+      <div class="fact-line"><span>تاريخ التسجيل</span><b>${since}</b></div>
+    </div>
+    <div class="card static rows">
+      ${menuRow('myorders', 'doc', 'أوردراتي', 'كل الأوردرات اللي ليك فيها')}
+      ${menuRow('settings', 'gear', 'الإعدادات وكلمة المرور', 'غيّر الباسورد والعمولة')}
+    </div>
+    <div class="actions"><button class="btn" data-logout="1">تسجيل الخروج</button></div>`;
 }
 
 function settingsView() {
@@ -959,8 +972,8 @@ app.addEventListener('submit', async (event) => {
     try {
       const path = state.authMode === 'login' ? '/api/login' : '/api/register';
       const { user } = await api(path, { method: 'POST', body: { name, password } });
-      state.me = user;
       const me = await api('/api/me');
+      state.me = me.user;
       state.feePct = me.feePct;
       await loadAll();
       await loadAlerts();
