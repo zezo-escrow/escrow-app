@@ -349,3 +349,22 @@ button.btn:disabled { opacity: 0.5; cursor: default; }
 .sec-head h3 { margin: 0; font-size: 16px; }
 .count-pill { font-size: 12px; color: var(--ink-2); background: var(--sand); border-radius: 999px; padding: 2px 10px; }
 .role-tag { color: var(--teal); font-weight: 600; }
+
+/* إشعار الوسيط */
+.alert-card {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; margin: 10px 0 2px; padding: 12px 14px;
+  border: 1px solid #e3d9c9; border-radius: var(--radius);
+  background: #fdf7ec; color: var(--ink); font: inherit; font-weight: 600;
+  text-align: start; cursor: pointer;
+}
+.alert-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); flex: 0 0 auto; }
+.alert-text { flex: 1; }
+.alert-cta { color: var(--teal); font-weight: 700; font-size: 13px; }
+.tab { position: relative; }
+.tab-badge {
+  position: absolute; top: 2px; inset-inline-end: 22%;
+  min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 999px; background: var(--red); color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+}
