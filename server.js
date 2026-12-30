@@ -423,6 +423,9 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/register' && method === 'POST') {
+    if (process.env.GOOGLE_CLIENT_ID) {
+      return json(res, 400, { error: 'التسجيل بحساب جوجل بس دلوقتي. اضغط زرار جوجل.', googleOnly: true });
+    }
     const body = await readBody(req);
     const rawPhone = String(body.phone || '').replace(/[\s\-()]/g, '');
     const phone = normalizePhone(rawPhone);
