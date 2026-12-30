@@ -17,6 +17,8 @@ const state = {
   servers: [],
   photo: null,
   payments: [],
+  vodafone: '',
+  binance: '',
   lang: 'ar',
   theme: 'dark',
   error: '',
@@ -208,7 +210,7 @@ function header() {
   const name = state.me?.name || '';
   const initial = name ? name.trim().charAt(0).toUpperCase() : 'ز';
   const bell = state.me
-    ? `<button class="iconbtn" data-go="myorders" aria-label="التنبيهات">${menuIcon('bell')}${state.alerts.pending ? `<span class="tab-badge">${state.alerts.pending}</span>` : ''}</button>`
+    ? `<button class="iconbtn" data-go="myorders" aria-label="التنبيهات">${menuIcon('bell')}${(state.alerts.pending + (state.alerts.requests || 0)) ? `<span class="tab-badge">${state.alerts.pending + (state.alerts.requests || 0)}</span>` : ''}</button>`
     : '<span></span>';
   const backBtn = `<button class="iconbtn" data-back="1" aria-label="رجوع">${menuIcon('back')}</button>`;
   const left = TAB_VIEWS.includes(state.view) ? bell : backBtn;
@@ -653,10 +655,20 @@ function newOfferView() {
       <div class="field">
         <label>طريقة الدفع</label>
         <div class="pay-pick" id="payPick">
-          <button type="button" class="pay-opt ${(state.payments || []).includes('vodafone') ? 'on' : ''}" data-pay="vodafone">فودافون كاش</button>
-          <button type="button" class="pay-opt ${(state.payments || []).includes('binance') ? 'on' : ''}" data-pay="binance">بينانس</button>
+          <button type="button" class="pay-opt ${(state.payments || []).includes('vodafone') ? 'on' : ''}" data-pay="vodafone" aria-pressed="${(state.payments || []).includes('vodafone')}"><span class="tick" aria-hidden="true">${(state.payments || []).includes('vodafone') ? '✓' : ''}</span>فودافون كاش</button>
+          <button type="button" class="pay-opt ${(state.payments || []).includes('binance') ? 'on' : ''}" data-pay="binance" aria-pressed="${(state.payments || []).includes('binance')}"><span class="tick" aria-hidden="true">${(state.payments || []).includes('binance') ? '✓' : ''}</span>بينانس</button>
         </div>
         <p class="info-note">اختار طريقة واحدة أو الاتنين.</p>
+      </div>
+      <div class="field pay-handle" id="vodafoneField" ${(state.payments || []).includes('vodafone') ? '' : 'hidden'}>
+        <label for="vodafone">رقم فودافون كاش</label>
+        <input id="vodafone" name="vodafone" inputmode="tel" placeholder="01xxxxxxxxx" value="${esc(state.vodafone || '')}" />
+        <p class="info-note">الرقم ده بيشوفه المسؤول بس، عشان يحوّل عليه الفلوس.</p>
+      </div>
+      <div class="field pay-handle" id="binanceField" ${(state.payments || []).includes('binance') ? '' : 'hidden'}>
+        <label for="binance">معرف بينانس (Binance ID)</label>
+        <input id="binance" name="binance" placeholder="Binance ID" value="${esc(state.binance || '')}" />
+        <p class="info-note">المعرف ده بيشوفه المسؤول بس.</p>
       </div>
       <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" required /></div>
       <div class="field"><label for="note">ملاحظة (اختياري)</label><textarea id="note" name="note" rows="2"></textarea></div>
@@ -681,7 +693,12 @@ function offerView() {
       <div><dt>سعر الألف</dt><dd>${money((offer.price / offer.amount) * 1000)}</dd></div>
       <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
-      <div><dt>التواصل</dt><dd>${esc(offer.contact)}</dd></div>
+      <div><dt>التواصل</dt><dd>${offer.contactHidden ? 'بيظهر بعد موافقة صاحب الإعلان' : esc(offer.contact || '—')}</dd></div>
+      ${offer.payout ? `<div><dt>بيانات الاستلام</dt><dd>${[
+          offer.payout.vodafone ? `<span class="pay-line">فودافون كاش: <bdi>${esc(offer.payout.vodafone)}</bdi></span>` : '',
+          offer.payout.binance ? `<span class="pay-line">بينانس: <bdi>${esc(offer.payout.binance)}</bdi></span>` : '',
+        ].filter(Boolean).join('')}</dd></div>
+      <div><dt>مين يشوفها</dt><dd>${mine ? 'انت والمسؤول بس' : 'المسؤول بس'}</dd></div>` : ''}
       <div><dt>نزل</dt><dd>${esc(timeAgo(offer.createdAt))}</dd></div>
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
@@ -700,7 +717,8 @@ function offerView() {
           <input id="orderQty" type="number" inputmode="numeric" min="1" max="${available}" step="1" value="${available}" />
         </div>
         <p class="muted" id="orderTotal">الإجمالي ${money(Math.round((available * offer.price) / offer.amount))} · سعر الألف ${money(Math.round((offer.price / offer.amount) * 1000))}</p>
-        <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>افتح أوردر على الإعلان</button></div>`}
+        <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>اطلب أوردر</button>
+        <p class="info-note">الطلب بيروح لصاحب الإعلان يوافق أو يرفض. مفيش شات ولا وسيلة تواصل غير بعد الموافقة.</p></div>`}
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
 }
 
@@ -758,6 +776,33 @@ function sectionHead(title, count) {
   return `<div class="sec-head"><h3>${title}</h3><span class="count-pill">${count}</span></div>`;
 }
 
+function requestsBlock() {
+  const incoming = state.requests?.incoming || [];
+  const outgoing = (state.requests?.outgoing || []).filter((r) => r.status === 'pending');
+  if (!incoming.length && !outgoing.length) return '';
+  return `
+    ${incoming.length ? `<h2>طلبات مستنية موافقتك</h2>
+      <div class="card static rows">${incoming.map((r) => `
+        <div class="row-item static">
+          <span class="row-body">
+            <span class="row-title"><bdi>${esc(r.requester.name)}</bdi> عايز ${silk(r.amount)} على <bdi>${esc(r.server)}</bdi></span>
+            <span class="row-sub">${money(r.price)} · ${(r.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</span>
+            <span class="req-actions">
+              <button class="btn primary small" data-request-accept="${r.id}">موافق</button>
+              <button class="btn ghost small" data-request-reject="${r.id}">رفض</button>
+            </span>
+          </span>
+        </div>`).join('')}</div>` : ''}
+    ${outgoing.length ? `<h2>طلباتك المستنية</h2>
+      <div class="card static rows">${outgoing.map((r) => `
+        <div class="row-item static">
+          <span class="row-body">
+            <span class="row-title">${silk(r.amount)} على <bdi>${esc(r.server)}</bdi> · <bdi>${esc(r.owner.name)}</bdi></span>
+            <span class="row-sub">مستني موافقة صاحب الإعلان · ${money(r.price)}</span>
+          </span>
+        </div>`).join('')}</div>` : ''}`;
+}
+
 function myOrdersView() {
   const orders = state.orders || [];
   const active = orders.filter((o) => o.status !== 'done' && o.status !== 'canceled');
@@ -765,8 +810,9 @@ function myOrdersView() {
   const withOrder = new Set(orders.map((o) => o.offerId));
   const myOffers = (state.offers || []).filter((o) => o.ownerId === state.me?.id);
   const waiting = myOffers.filter((o) => !withOrder.has(o.id) && availableOf(o) > 0);
-  return `${header()}${chips()}
+  return `${header()}
     <h2>أوردراتي</h2>
+    ${requestsBlock()}
     <div class="stats">
       <div class="stat"><span class="n">${active.length}</span><span class="l">نشطة</span></div>
       <div class="stat"><span class="n">${finished.length}</span><span class="l">تمت</span></div>
@@ -803,6 +849,10 @@ function orderView() {
       <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${money(order.fee)}</dd></div>
       <div><dt>صافي البايع</dt><dd>${money(order.netToSeller)}</dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(order.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
+      ${order.payout ? `<div><dt>بيانات الاستلام</dt><dd>${[
+          order.payout.vodafone ? `<span class="pay-line">فودافون كاش: <bdi>${esc(order.payout.vodafone)}</bdi></span>` : '',
+          order.payout.binance ? `<span class="pay-line">بينانس: <bdi>${esc(order.payout.binance)}</bdi></span>` : '',
+        ].filter(Boolean).join('')}</dd></div>` : ''}
       <div><dt>البايع</dt><dd class="party">${order.seller.photoUrl ? `<img class="mini-avatar" src="${esc(order.seller.photoUrl)}" alt="" />` : ''}${esc(order.seller.name)}${mine(order.seller.id) ? ' (انت)' : ''}</dd></div>
       <div><dt>المشتري</dt><dd class="party">${order.buyer.photoUrl ? `<img class="mini-avatar" src="${esc(order.buyer.photoUrl)}" alt="" />` : ''}${esc(order.buyer.name)}${mine(order.buyer.id) ? ' (انت)' : ''}</dd></div>
       <div><dt>الوسيط</dt><dd class="party">${order.middle.photoUrl ? `<img class="mini-avatar" src="${esc(order.middle.photoUrl)}" alt="" />` : ''}${esc(order.middle.name)}${isMiddle ? ' (انت)' : ''}</dd></div>
@@ -979,6 +1029,16 @@ async function loadAll() {
   }
 }
 
+async function loadRequests() {
+  if (!state.me) { state.requests = { incoming: [], outgoing: [] }; return; }
+  try {
+    const data = await api('/api/requests');
+    state.requests = { incoming: data.incoming || [], outgoing: data.outgoing || [] };
+  } catch {
+    state.requests = { incoming: [], outgoing: [] };
+  }
+}
+
 async function boot() {
   try {
     const me = await api('/api/me');
@@ -999,6 +1059,7 @@ async function boot() {
   }
   applyChrome();
   await loadAll().catch(() => {});
+  await loadRequests();
   await loadAlerts();
   render();
   setInterval(async () => {
@@ -1026,6 +1087,7 @@ function go(view) {
   stopPolling();
   if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
   if (view === 'support') loadSupport().then(render).catch(() => render());
+  if (view === 'myorders' || view === 'home') loadRequests().then(render).catch(() => render());
   render();
   if (view === 'order') startPolling();
 }
@@ -1097,11 +1159,39 @@ app.addEventListener('click', async (event) => {
     const prev = (state.history || []).pop();
     return go(prev && prev !== state.view ? prev : 'home');
   }
+  if (target.dataset.requestAccept || target.dataset.requestReject) {
+    const id = target.dataset.requestAccept || target.dataset.requestReject;
+    const accept = !!target.dataset.requestAccept;
+    target.disabled = true;
+    try {
+      const res = await api(`/api/requests/${id}/${accept ? 'accept' : 'reject'}`, { method: 'POST', body: {} });
+      await loadRequests();
+      await loadAll();
+      toast(accept ? 'تمت الموافقة، والوسيط بدأ الأوردر.' : 'تم رفض الطلب.');
+      if (accept && res.order) {
+        state.order = res.order;
+        state.messages = [];
+        go('order');
+        await refreshMessages();
+        return;
+      }
+    } catch (error) {
+      toast(error.message || 'حصل خطأ، جرب تاني.');
+    }
+    render();
+    return;
+  }
   if (target.dataset.pay) {
     const key = target.dataset.pay;
     const list = state.payments || [];
     state.payments = list.includes(key) ? list.filter((m) => m !== key) : [...list, key];
-    target.classList.toggle('on', state.payments.includes(key));
+    const on = state.payments.includes(key);
+    target.classList.toggle('on', on);
+    target.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const tick = target.querySelector('.tick');
+    if (tick) tick.textContent = on ? '✓' : '';
+    const field = document.getElementById(key === 'vodafone' ? 'vodafoneField' : 'binanceField');
+    if (field) field.hidden = !on;
     return;
   }
   if (target.dataset.supportOpen) {
@@ -1190,12 +1280,11 @@ app.addEventListener('click', async (event) => {
     }
     target.disabled = true;
     try {
-      const { order } = await api('/api/orders', { method: 'POST', body: { offerId, amount } });
+      await api('/api/orders', { method: 'POST', body: { offerId, amount } });
       await loadAll();
-      state.order = order;
-      state.messages = [];
-      go('order');
-      await refreshMessages();
+      await loadRequests();
+      toast('الطلب اتبعت لصاحب الإعلان، ومستني موافقته.');
+      go('myorders');
     } catch (error) {
       state.error = error.message;
       render();
@@ -1322,6 +1411,13 @@ app.addEventListener('submit', async (event) => {
 
   if (form.id === 'offerForm') {
     const kind = document.querySelector('#kindSeg button.on')?.dataset.kind || 'sell';
+    const pays = state.payments || [];
+    const vf = (document.getElementById('vodafone')?.value || '').trim();
+    const bn = (document.getElementById('binance')?.value || '').trim();
+    state.vodafone = vf;
+    state.binance = bn;
+    if (pays.includes('vodafone') && !vf) return toast('اكتب رقم فودافون كاش اللي هيستلم عليه.');
+    if (pays.includes('binance') && !bn) return toast('اكتب معرف بينانس اللي هيستلم عليه.');
     const payload = {
       kind,
       server: form.server.value.trim(),
@@ -1330,7 +1426,9 @@ app.addEventListener('submit', async (event) => {
       contact: form.contact.value.trim(),
       note: form.note.value.trim(),
       photo: state.photo,
-      payments: state.payments || [],
+      payments: pays,
+      vodafone: pays.includes('vodafone') ? vf : '',
+      binance: pays.includes('binance') ? bn : '',
     };
     state.busy = true;
     try {
@@ -1339,6 +1437,8 @@ app.addEventListener('submit', async (event) => {
       state.busy = false;
       state.photo = null;
       state.payments = ['vodafone', 'binance'];
+      state.vodafone = '';
+      state.binance = '';
       state.view = 'offers';
       render();
       toast('الإعلان اتنشر.');
