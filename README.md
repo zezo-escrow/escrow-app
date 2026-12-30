@@ -1,4 +1,4 @@
-# وساطة السلك — app
+# Sro Market — app
 
 Arabic RTL classifieds + escrow app. Node 22, built-in `node:sqlite`, no runtime dependencies.
 
