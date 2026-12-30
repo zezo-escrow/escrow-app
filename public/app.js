@@ -281,8 +281,10 @@ function howView() {
 }
 
 function menuView() {
+  const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled').length;
   return `${header()}${chips()}
     <h2>القائمة</h2>
+    <button class="card" data-go="myorders"><span class="row"><span class="title">أوردراتي</span><span class="status">${open ? `${open} نشط` : 'مفيش نشط'}</span></span><span class="meta">النشطة واللي تمت، وإعلاناتك اللي لسه مجاش عليها طلب</span></button>
     <button class="card" data-go="account"><span class="row"><span class="title">حسابي</span><span class="status">${esc(state.me?.name || '')}</span></span><span class="meta">بياناتك وتسجيل الخروج</span></button>
     <button class="card" data-go="settings"><span class="row"><span class="title">إعدادات التطبيق</span><span class="status">عمولة ${state.feePct} بالميّة</span></span><span class="meta">العمولة والمعاملات</span></button>
     <button class="card" data-go="terms"><span class="row"><span class="title">الشروط والأحكام</span><span class="status">مسودة</span></span><span class="meta">نص مبدئي للمراجعة</span></button>
@@ -398,6 +400,65 @@ function ordersView() {
     ${ordersList(state.orders)}`;
 }
 
+function roleLabel(order) {
+  const me = state.me?.id;
+  if (order.middle && order.middle.id === me) return 'انت الوسيط';
+  if (order.seller && order.seller.id === me) return 'انت البايع';
+  if (order.buyer && order.buyer.id === me) return 'انت الشاري';
+  return '';
+}
+
+function myOrderCard(order) {
+  const active = order.status !== 'done' && order.status !== 'canceled';
+  return `<button class="card" data-order="${order.id}">
+    <span class="row">
+      <span class="title">${esc(order.code)} · ${Number(order.amount).toLocaleString('en-US')} سلك</span>
+      <span class="${active ? 'status' : 'price'}">${STATUS_LABEL[order.status]}</span>
+    </span>
+    <span class="meta">${esc(order.server)} · ${money(order.price)} · <span class="role-tag">${esc(roleLabel(order))}</span></span>
+    <span class="meta">اتفتح ${esc(timeAgo(order.createdAt))}</span>
+  </button>`;
+}
+
+function offerNoOrderCard(offer) {
+  return `<button class="listing" data-offer="${offer.id}">
+    ${thumb(offer)}
+    <span class="listing-body">
+      <span class="listing-amount">${Number(offer.amount).toLocaleString('en-US')} سلك</span>
+      <span class="listing-price">${money(offer.price)}</span>
+      <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
+      <span class="listing-meta">مستني حد يفتح عليه أوردر</span>
+    </span>
+  </button>`;
+}
+
+function sectionHead(title, count) {
+  return `<div class="sec-head"><h3>${title}</h3><span class="count-pill">${count}</span></div>`;
+}
+
+function myOrdersView() {
+  const orders = state.orders || [];
+  const active = orders.filter((o) => o.status !== 'done' && o.status !== 'canceled');
+  const finished = orders.filter((o) => o.status === 'done' || o.status === 'canceled');
+  const withOrder = new Set(orders.map((o) => o.offerId));
+  const myOffers = (state.offers || []).filter((o) => o.ownerId === state.me?.id);
+  const waiting = myOffers.filter((o) => !withOrder.has(o.id));
+  return `${header()}${chips()}
+    <h2>أوردراتي</h2>
+    <div class="stats">
+      <div class="stat"><span class="n">${active.length}</span><span class="l">نشطة</span></div>
+      <div class="stat"><span class="n">${finished.length}</span><span class="l">تمت</span></div>
+      <div class="stat"><span class="n">${waiting.length}</span><span class="l">بدون طلب</span></div>
+    </div>
+    ${sectionHead('أوردرات نشطة', active.length)}
+    ${active.length ? active.map(myOrderCard).join('') : '<p class="muted">مفيش أوردرات نشطة دلوقتي.</p>'}
+    ${sectionHead('أوردرات تمت', finished.length)}
+    ${finished.length ? finished.map(myOrderCard).join('') : '<p class="muted">لسه مفيش أوردر اتقفل.</p>'}
+    ${sectionHead('إعلاناتي اللي لسه مجاش عليها طلب', waiting.length)}
+    ${waiting.length ? `<div class="listings">${waiting.map(offerNoOrderCard).join('')}</div>` : '<p class="muted">كل إعلاناتك عليها أوردرات، أو مفيش إعلانات لسه.</p>'}
+  `;
+}
+
 function orderView() {
   const order = state.order;
   if (!order) return `${header()}<p class="muted">اختار أوردر الأول.</p>`;
@@ -448,7 +509,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'account', 'settings'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings'];
 
 function render() {
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
@@ -468,6 +529,7 @@ function render() {
     new: newOfferView,
     offer: offerView,
     orders: ordersView,
+    myorders: myOrdersView,
     order: orderView,
   };
   const body = (views[state.view] || homeView)();
@@ -564,7 +626,7 @@ function go(view) {
   state.view = view;
   state.error = '';
   stopPolling();
-  if (view === 'orders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
+  if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
   render();
   if (view === 'order') startPolling();
 }
