@@ -716,7 +716,6 @@ function offerView() {
       <div><dt>السيرفر</dt><dd>${esc(offer.server)}</dd></div>
       <div><dt>الكمية المتاحة</dt><dd>${silk(available)} (${kOf(available)})</dd></div>
       <div><dt>سعر الـ1k</dt><dd>${money(unitOf(offer))}</dd></div>
-      <div><dt>إجمالي المتاح</dt><dd>${money(Math.round((available / 1000) * unitOf(offer)))}</dd></div>
       <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>التواصل</dt><dd>${offer.contactHidden ? 'بيظهر بعد موافقة صاحب الإعلان' : esc(offer.contact || '—')}</dd></div>
