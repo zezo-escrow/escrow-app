@@ -30,3 +30,7 @@ The filesystem must persist, or the database resets (Render free web services ar
 - الرابط: https://escrow-app-gtdb.onrender.com
 - استضافة Render على الخطة المجانية: الخدمة بتنام بعد 15 دقيقة بدون استخدام (أول فتح بعد النوم بياخد حوالي دقيقة)، ومفيش قرص دائم، فأي إعادة نشر أو restart بترجع قاعدة البيانات فاضية.
 - أول حساب بيتسجل في التطبيق بيبقى الوسيط المسؤول.
+
+## عنوان تاني (لو الشبكة بتحجب onrender.com)
+
+- https://escrow-silk.netlify.app - نفس التطبيق، بيوصل لنفس السيرفر عن طريق بروكسي على Netlify (ملف netlify.toml).
