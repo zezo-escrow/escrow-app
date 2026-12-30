@@ -283,6 +283,7 @@ function offerView(row, viewer) {
     seller: row.owner_name,
     sellerPhoto: row.owner_photo ? `/api/user-photo/${row.user_id}` : null,
     ownerId: row.user_id,
+    ownerIsMiddle: row.owner_role === 'middle',
     photoUrl: row.photo ? (String(row.photo).startsWith('data:') ? `/api/photo/${row.id}` : `/uploads/${row.photo}`) : null,
     payments: row.payments ? String(row.payments).split(',').filter(Boolean) : [],
     payout: canSeeContact && (row.vodafone || row.binance)
@@ -441,7 +442,7 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/offers' && method === 'GET') {
     const rows = await prep(`
-      SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id
+      SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id
       ORDER BY of.id DESC LIMIT 200
     `).all();
     return json(res, 200, { offers: rows.map((row) => offerView(row, user)) });
@@ -480,7 +481,7 @@ async function handleApi(req, res, pathname) {
     const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments, vodafone, binance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
       .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','),
         payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null);
-    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
+    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
     return json(res, 200, { offer: offerView(row) });
   }
 
@@ -498,7 +499,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (offerMatch && method === 'GET') {
-    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
+    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
     return json(res, 200, { offer: offerView(row, user) });
   }
