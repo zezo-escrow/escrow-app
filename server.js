@@ -362,6 +362,12 @@ function makeCode() {
   return `ZM-${code}`;
 }
 
+async function googleClientId() {
+  if (process.env.GOOGLE_CLIENT_ID) return process.env.GOOGLE_CLIENT_ID;
+  const row = await prep('SELECT value FROM settings WHERE key = ?').get('google_client_id');
+  return row && row.value ? String(row.value) : null;
+}
+
 function normalizePhone(input) {
   let digits = String(input || '').replace(/\D/g, '');
   if (digits.startsWith('0020')) digits = digits.slice(4);
@@ -380,7 +386,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/config' && method === 'GET') {
-    return json(res, 200, { googleClientId: process.env.GOOGLE_CLIENT_ID || null });
+    return json(res, 200, { googleClientId: await googleClientId() });
   }
 
   if (pathname === '/api/agree' && method === 'POST') {
@@ -391,7 +397,8 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/auth/google' && method === 'POST') {
-    if (!process.env.GOOGLE_CLIENT_ID) return json(res, 400, { error: 'تسجيل الدخول بجوجل مش متفعّل على السيرفر.' });
+    const expectedClient = await googleClientId();
+    if (!expectedClient) return json(res, 400, { error: 'تسجيل الدخول بجوجل مش متفعّل على السيرفر.' });
     const body = await readBody(req);
     const credential = String(body.credential || '');
     if (!credential) return json(res, 400, { error: 'مفيش بيانات من جوجل.' });
@@ -400,7 +407,7 @@ async function handleApi(req, res, pathname) {
       const res2 = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential));
       if (res2.ok) info = await res2.json();
     } catch (e) { info = null; }
-    if (!info || String(info.aud) !== String(process.env.GOOGLE_CLIENT_ID)) return json(res, 401, { error: 'تسجيل الدخول بجوجل مش مظبوط، جرب تاني.' });
+    if (!info || String(info.aud) !== String(expectedClient)) return json(res, 401, { error: 'تسجيل الدخول بجوجل مش مظبوط، جرب تاني.' });
     if (!(info.email_verified === true || String(info.email_verified) === 'true')) return json(res, 401, { error: 'إيميل جوجل ده مش متأكد.' });
     const email = String(info.email || '').trim().toLowerCase();
     if (!email) return json(res, 401, { error: 'جوجل مابعتش إيميل.' });
@@ -423,7 +430,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/register' && method === 'POST') {
-    if (process.env.GOOGLE_CLIENT_ID) {
+    if (await googleClientId()) {
       return json(res, 400, { error: 'التسجيل بحساب جوجل بس دلوقتي. اضغط زرار جوجل.', googleOnly: true });
     }
     const body = await readBody(req);
