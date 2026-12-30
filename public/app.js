@@ -527,7 +527,7 @@ function menuView() {
       ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
-      ${menuRow('support', 'help', 'المساعدة والدعم', 'قناة الدعم هتتضاف')}
+      ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
     </div>
   `;
 }
