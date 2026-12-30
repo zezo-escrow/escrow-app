@@ -102,8 +102,17 @@ const checkPassword = (password, stored) => {
   return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
 };
 
-// السيرفرات المسموح بها. فاضية لحد ما تتحط أسماء السيرفرات.
-const SERVERS = [];
+// السيرفرات المسموح بها، بالترتيب اللي زيزو طلبه.
+const SERVERS = [
+  'Electus',
+  'Golden',
+  'DreamWorld',
+  'Evex',
+  'Duckroad',
+  'New Era',
+  'Job Sro',
+  'Pluto',
+];
 
 const STATUS = ['requested', 'silk', 'paid', 'done', 'canceled'];
 const nextStatus = { requested: 'silk', silk: 'paid', paid: 'done' };
