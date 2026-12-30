@@ -243,6 +243,44 @@ function fab() {
   </button>`;
 }
 
+
+function homeInfo() {
+  const fee = state.feePct || 5;
+  const servers = (state.servers || []).slice(0, 8);
+  return `<section class="hero">
+    <h2 class="hero-title">وساطة سلك مضمونة بين اللاعبين</h2>
+    <p class="hero-text">السلك بيتقفل عند الوسيط، والفلوس بتتقفل عنده كمان، ومحدش بيستلم حقه غير لما التاني يخلّص. الوسيط بياخد عمولة ${fee}% بس على كل أوردر.</p>
+    <div class="hero-stats">
+      <div class="hero-stat"><b>${fee}%</b><span>العمولة</span></div>
+      <div class="hero-stat"><b>٤</b><span>خطوات</span></div>
+      <div class="hero-stat"><b>${servers.length || 8}</b><span>سيرفرات</span></div>
+    </div>
+  </section>
+
+  <section class="info-card">
+    <h3 class="info-title">إزاي الأوردر بيمشي</h3>
+    <ol class="steps">
+      <li><b>١</b><span>اختار إعلان بيع أو شراء من السوق، أو انشر إعلانك انت.</span></li>
+      <li><b>٢</b><span>افتح أوردر وحدد الكمية، وسعر الألف بيتحسب لوحده قبل ما تأكد.</span></li>
+      <li><b>٣</b><span>الوسيط بيستلم السلك من البايع والفلوس من الشاري، والاتنين بيتطمنوا من الشات.</span></li>
+      <li><b>٤</b><span>الوسيط بيسلّم السلك للشاري والفلوس للبايع، والأوردر بيتقفل.</span></li>
+    </ol>
+  </section>
+
+  <section class="info-card">
+    <h3 class="info-title">سيرفرات بنشتغل عليها</h3>
+    <div class="srv-chips">${servers.map((name) => `<span class="srv-chip">${esc(name)}</span>`).join('')}</div>
+    <p class="info-note">سيرفرك مش في الليستة؟ كلّم الوسيط من صفحة المساعدة والدعم ونضيفه.</p>
+  </section>
+
+  <section class="info-card">
+    <h3 class="info-title">التواصل والتعامل</h3>
+    <p class="info-line">كل أوردر فيه شات خاص بالبايع والشاري والوسيط، وكل خطوة بتتسجل فيه، فمش محتاج تبعت بياناتك على الخاص.</p>
+    <p class="info-line">لو عندك سؤال قبل ما تبدأ: القائمة ← المساعدة والدعم، والوسيط بيرد عليك من هناك.</p>
+    <p class="info-line">ممنوع تحوّل فلوس أو تسلّم سلك بره الأوردر، الوسيط مش بيضمن أي اتفاق بره التطبيق.</p>
+  </section>`;
+}
+
 function homeView() {
   const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled');
   return `${header()}
@@ -251,6 +289,7 @@ function homeView() {
       <span class="alert-text">عندك ${state.alerts.pending} أوردر مستني وساطتك</span>
       <span class="alert-cta">افتح</span>
     </button>` : ''}
+    ${homeInfo()}
     <h2 class="sr-title">السوق</h2>
     ${searchBlock()}
     ${open.length ? `<button class="strip" data-go="orders">
