@@ -169,6 +169,7 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS warn_count INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS warned_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_note TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS notices_user_idx ON notices (user_id)');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS name TEXT');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS pass_hash TEXT');
@@ -301,10 +302,10 @@ async function currentUser(req) {
   if (!token) return null;
   const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!session) return null;
-  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, blocked_ads, suspended, warn_count FROM users WHERE id = ?').get(session.user_id);
+  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, blocked_ads, suspended, warn_count, deleted_at FROM users WHERE id = ?').get(session.user_id);
   if (!row) return null;
   // الحساب الموقوف بيخرج من كل جلساته، وأي جلسة قديمة بتتلغي.
-  if (row.suspended) {
+  if (row.suspended || row.deleted_at) {
     await prep('DELETE FROM sessions WHERE user_id = ?').run(row.id);
     return null;
   }
@@ -764,6 +765,7 @@ async function handleApi(req, res, pathname) {
         ? await prep('SELECT * FROM users WHERE lower(email) = ?').get(asEmail)
         : await prep('SELECT * FROM users WHERE lower(name) = lower(?)').get(identifier);
     if (!row || !checkPassword(password, row.pass_hash)) return json(res, 401, { error: 'الاسم أو الرقم أو الباسورد غلط.' });
+    if (row.deleted_at) return json(res, 401, { error: 'الاسم أو الرقم أو الباسورد غلط.' });
     if (row.suspended) return json(res, 403, { error: 'الحساب ده موقوف. كلّم المسؤول من صفحة المساعدة والدعم.' });
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
@@ -1247,7 +1249,7 @@ async function handleApi(req, res, pathname) {
       SELECT u.id, u.name, u.role, u.created_at, u.blocked_ads, u.suspended, u.warn_count, u.warned_at, u.admin_note,
              (SELECT COUNT(*) FROM offers o WHERE o.user_id = u.id) AS ads,
              (SELECT COUNT(*) FROM orders r WHERE r.seller_id = u.id OR r.buyer_id = u.id) AS orders
-      FROM users u ORDER BY u.id
+      FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id
     `).all();
     return json(res, 200, {
       users: rows.map((r) => ({
@@ -1258,6 +1260,45 @@ async function handleApi(req, res, pathname) {
         note: r.admin_note || '',
       })),
     });
+  }
+
+  if (pathname === '/api/admin/users/delete' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const id = Number(body.userId || 0);
+    const confirmName = String(body.confirm || '').trim();
+    const target = await prep('SELECT id, name, role, email, deleted_at FROM users WHERE id = ?').get(id);
+    if (!target || target.deleted_at) return json(res, 404, { error: 'الحساب مش موجود.' });
+    if (target.role === 'middle') return json(res, 400, { error: 'مش ممكن تمسح حساب المسؤول.' });
+    if (confirmName.toLowerCase() !== String(target.name).trim().toLowerCase()) {
+      return json(res, 400, { error: 'اكتب اسم الحساب بالظبط عشان نتأكد إنك قاصد تمسحه.' });
+    }
+    const open = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE (seller_id = ? OR buyer_id = ?) AND status NOT IN ('done','canceled')").get(id, id)).n);
+    if (open > 0) {
+      return json(res, 400, { error: `الحساب عنده ${open} أوردر مفتوح. اقفله أو الغيه الأول وبعدين امسح الحساب.` });
+    }
+    const history = Number((await prep('SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? OR buyer_id = ?').get(id, id)).n);
+
+    // بنمسح بياناته الشخصية الأولى
+    await prep('DELETE FROM sessions WHERE user_id = ?').run(id);
+    await prep('DELETE FROM notices WHERE user_id = ?').run(id);
+    await prep('DELETE FROM support_messages WHERE user_id = ?').run(id);
+    await prep('DELETE FROM order_requests WHERE (owner_id = ? OR requester_id = ?) AND status = ?').run(id, id, 'pending');
+    await prep('DELETE FROM offers WHERE user_id = ?').run(id);
+    if (target.email) await prep('DELETE FROM email_codes WHERE lower(email) = lower(?)').run(target.email);
+
+    if (history > 0) {
+      // عنده أوردرات قديمة: بنحوّل الحساب لاسم محايد بدل ما نمسحه، عشان سجل الأوردرات يفضل سليم للطرف التاني
+      await prep(`UPDATE users SET name = ?, pass_hash = ?, email = NULL, phone = NULL, photo = NULL,
+                  blocked_ads = 0, suspended = 0, warn_count = 0, warned_at = NULL, admin_note = NULL, deleted_at = ?
+                  WHERE id = ?`)
+        .run(`حساب محذوف #${id}`, hashPassword(crypto.randomBytes(18).toString('hex')), now(), id);
+      return json(res, 200, { ok: true, mode: 'anonymized', orders: history });
+    }
+
+    await prep('DELETE FROM users WHERE id = ?').run(id);
+    return json(res, 200, { ok: true, mode: 'deleted' });
   }
 
   if (pathname === '/api/admin/users/warn' && method === 'POST') {
