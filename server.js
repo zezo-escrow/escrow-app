@@ -595,7 +595,7 @@ async function handleApi(req, res, pathname) {
       const limited = /own email address|verify a domain/i.test(body);
       return json(res, limited ? 409 : 502, {
         error: limited
-          ? 'إرسال الكود للإيميل ده مش متاح دلوقتي. اكتب إيميل تاني أو كلم المسؤول من صفحة المساعدة والدعم.'
+          ? 'الكود مش هيوصل للإيميل ده دلوقتي، الخدمة بتبعت لإيميل صاحب الموقع بس لحد ما نربط دومين. سجل بجوجل من الزرار اللي تحت.'
           : 'الكود مابعتش. جرب تاني بعد شوية.',
         detail: sent.reason,
       });
