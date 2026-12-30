@@ -676,3 +676,21 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 
 .price-chunk { display: inline-block; white-space: nowrap; }
 .price-sep { opacity: .5; }
+
+/* agreement + registration additions */
+.agree-check {
+  display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 4px;
+  font-size: 12.5px; line-height: 1.8; color: var(--ink-2);
+}
+.agree-check input[type="checkbox"] {
+  width: 18px; height: 18px; margin: 2px 0 0; flex: none;
+  accent-color: var(--teal);
+}
+.linklike {
+  background: none; border: 0; padding: 0; font: inherit; cursor: pointer;
+  color: var(--teal); text-decoration: underline;
+}
+.or-line { display: flex; align-items: center; gap: 10px; margin: 16px 0 10px; color: #7c868f; font-size: 12px; }
+.or-line::before, .or-line::after { content: ""; flex: 1; height: 1px; background: rgba(255,255,255,.1); }
+[data-theme="light"] .or-line::before, [data-theme="light"] .or-line::after { background: rgba(0,0,0,.1); }
+.gbtn { display: flex; justify-content: center; }
