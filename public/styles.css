@@ -166,7 +166,9 @@ button.btn:disabled { opacity: 0.5; cursor: default; }
 .msg .who { font-size: 11px; color: var(--ink-2); display: block; margin-bottom: 2px; }
 .msg .body { font-size: 14px; white-space: pre-wrap; word-break: break-word; }
 .chat form { display: flex; gap: 8px; margin-top: 10px; }
-.chat input { flex: 1; padding: 11px 12px; border: 1px solid var(--hairline); border-radius: 10px; font: inherit; }
+.chat input { flex: 1; padding: 11px 12px; border: 1px solid var(--hairline); border-radius: 10px; font: inherit; background: var(--card); color: var(--ink); }
+.chat input::placeholder { color: var(--ink-4); }
+.chat input:focus { outline: 2px solid var(--teal); outline-offset: 1px; }
 
 .tabbar {
   position: fixed;
