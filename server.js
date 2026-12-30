@@ -1178,7 +1178,7 @@ async function handleApi(req, res, pathname) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/google/')) {
       await handleApi(req, res, url.pathname);
       return;
     }
