@@ -505,7 +505,16 @@ async function handleApi(req, res, pathname) {
       subject: 'كود تفعيل حسابك في Sro Market',
       text: `كود التفعيل بتاعك في Sro Market: ${code}\n\nالكود صالح 15 دقيقة. لو مش انت اللي طلبت، اتجاهل الرسالة.`,
     });
-    if (!sent.ok) return json(res, 502, { error: 'الكود مابعتش. جرب تاني بعد شوية.', detail: sent.reason });
+    if (!sent.ok) {
+      const body = String(sent.body || '');
+      const limited = /own email address|verify a domain/i.test(body);
+      return json(res, limited ? 409 : 502, {
+        error: limited
+          ? 'إرسال الكود للإيميل ده مش متاح دلوقتي. اكتب إيميل تاني أو كلم المسؤول من صفحة المساعدة والدعم.'
+          : 'الكود مابعتش. جرب تاني بعد شوية.',
+        detail: sent.reason,
+      });
+    }
     return json(res, 200, { sent: true, email, expiresInMinutes: 15 });
   }
 
