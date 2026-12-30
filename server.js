@@ -64,8 +64,15 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `);
 
-const offerColumns = db.prepare("PRAGMA table_info(offers)").all().map((c) => c.name);
-if (!offerColumns.includes('photo')) db.exec('ALTER TABLE offers ADD COLUMN photo TEXT');
+const offerColumns = () => db.prepare("PRAGMA table_info(offers)").all().map((c) => c.name);
+if (!offerColumns().includes('photo')) db.exec('ALTER TABLE offers ADD COLUMN photo TEXT');
+if (!offerColumns().includes('remaining')) {
+  db.exec('ALTER TABLE offers ADD COLUMN remaining INTEGER');
+  db.exec('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
+const orderColumns = () => db.prepare("PRAGMA table_info(orders)").all().map((c) => c.name);
+if (!orderColumns().includes('middle_seen')) db.exec('ALTER TABLE orders ADD COLUMN middle_seen INTEGER NOT NULL DEFAULT 0');
+}
+db.exec('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
 
 const userColumns = db.prepare("PRAGMA table_info(users)").all().map((c) => c.name);
 if (!userColumns.includes('is_demo')) db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
@@ -119,9 +126,9 @@ function seedDemoOffers() {
     ['buy', 'The Grind', 10000, 980, 'wa 0100 000 0000', 'محتاج السلك بسرعة'],
   ];
   const ins = db.prepare(
-    'INSERT INTO offers(user_id, kind, server, amount, price, contact, note, photo, created_at) VALUES(?,?,?,?,?,?,?,?,?)'
+    'INSERT INTO offers(user_id, kind, server, amount, price, contact, note, photo, created_at, remaining) VALUES(?,?,?,?,?,?,?,?,?,?)'
   );
-  for (const r of rows) ins.run(demo.id, r[0], r[1], r[2], r[3], r[4], r[5], null, now());
+  for (const r of rows) ins.run(demo.id, r[0], r[1], r[2], r[3], r[4], r[5], null, now(), r[2]);
 }
 seedDemoOffers();
 
@@ -222,6 +229,10 @@ function offerView(row) {
     seller: row.owner_name,
     ownerId: row.user_id,
     photoUrl: row.photo ? `/uploads/${row.photo}` : null,
+    remaining: row.remaining == null ? row.amount : row.remaining,
+    remainingPrice: Math.round(((row.remaining == null ? row.amount : row.remaining) * row.price) / row.amount),
+    unitPrice: Math.round((row.price / row.amount) * 1000),
+    soldOut: (row.remaining == null ? row.amount : row.remaining) <= 0,
   };
 }
 
@@ -239,6 +250,7 @@ function orderView(row) {
     fee,
     netToSeller: row.price - fee,
     status: row.status,
+    middleSeen: !!row.middle_seen,
     createdAt: row.created_at,
     seller: { id: row.seller_id, name: row.seller_name },
     buyer: { id: row.buyer_id, name: row.buyer_name },
@@ -334,8 +346,8 @@ async function handleApi(req, res, pathname) {
       photoName = `${crypto.randomBytes(8).toString('hex')}.${match[1] === 'png' ? 'png' : match[1] === 'webp' ? 'webp' : 'jpg'}`;
       fs.writeFileSync(path.join(UPLOAD_DIR, photoName), buffer);
     }
-    const info = db.prepare('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(user.id, kind, server, amount, price, contact, note, now(), photoName);
+    const info = db.prepare('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount);
     const row = db.prepare('SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.lastInsertRowid);
     return json(res, 200, { offer: offerView(row) });
   }
@@ -345,6 +357,13 @@ async function handleApi(req, res, pathname) {
     const row = db.prepare('SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
     return json(res, 200, { offer: offerView(row) });
+  }
+
+  if (pathname === '/api/alerts' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [] });
+    const rows = db.prepare(`${orderSelect} WHERE o.middle_id = ? AND o.middle_seen = 0 AND o.status NOT IN ('done','canceled') ORDER BY o.id DESC LIMIT 20`).all(user.id);
+    return json(res, 200, { pending: rows.length, orders: rows.map(orderView) });
   }
 
   if (pathname === '/api/orders' && method === 'GET') {
@@ -365,13 +384,20 @@ async function handleApi(req, res, pathname) {
     if (!middle) return json(res, 400, { error: 'مفيش وسيط مسجل في التطبيق لسه.' });
     if (middle.id === user.id) return json(res, 400, { error: 'الوسيط مش بيفتح أوردرات، هو بيقف في النص.' });
     if (middle.id === offer.user_id) return json(res, 400, { error: 'الإعلان ده بتاع الوسيط نفسه، فمش ينفع يبقى طرف في أوردر.' });
+    const available = offer.remaining == null ? offer.amount : offer.remaining;
+    if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
+    const wanted = body.amount == null || body.amount === '' ? available : Math.round(Number(body.amount));
+    if (!Number.isFinite(wanted) || wanted <= 0) return json(res, 400, { error: 'اكتب كمية صحيحة.' });
+    if (wanted > available) return json(res, 400, { error: `المتاح ${available} سلك بس.` });
+    const dealPrice = Math.round((wanted * offer.price) / offer.amount);
     const sellerId = offer.kind === 'sell' ? offer.user_id : user.id;
     const buyerId = offer.kind === 'sell' ? user.id : offer.user_id;
     let code = makeCode();
     while (db.prepare('SELECT 1 FROM orders WHERE code = ?').get(code)) code = makeCode();
+    db.prepare('UPDATE offers SET remaining = ? WHERE id = ?').run(available - wanted, offer.id);
     const info = db.prepare(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(code, offer.id, offer.kind, offer.server, offer.amount, offer.price, Number(getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now());
+      .run(code, offer.id, offer.kind, offer.server, wanted, dealPrice, Number(getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now());
     const row = db.prepare(`${orderSelect} WHERE o.id = ?`).get(info.lastInsertRowid);
     return json(res, 200, { order: orderView(row) });
   }
@@ -383,6 +409,7 @@ async function handleApi(req, res, pathname) {
     if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
     const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id);
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
+    if (row.middle_id === user.id && !row.middle_seen) db.prepare('UPDATE orders SET middle_seen = 1 WHERE id = ?').run(row.id);
     return json(res, 200, { order: orderView(row) });
   }
 
@@ -405,6 +432,9 @@ async function handleApi(req, res, pathname) {
       return json(res, 403, { error: 'الوسيط بس هو اللي بيحرك الخطوات.' });
     }
     db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(target, row.id);
+    if (target === 'canceled') {
+      db.prepare('UPDATE offers SET remaining = MIN(amount, COALESCE(remaining, amount) + ?) WHERE id = ?').run(row.amount, row.offer_id);
+    }
     const updated = db.prepare(`${orderSelect} WHERE o.id = ?`).get(row.id);
     return json(res, 200, { order: orderView(updated) });
   }
