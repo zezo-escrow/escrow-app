@@ -4,8 +4,7 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "shots": "node shot.js"
+    "start": "node server.js"
   },
   "keywords": [],
   "author": "",
@@ -13,9 +12,6 @@
   "dependencies": {},
   "private": true,
   "engines": {
-    "node": ">=22"
-  },
-  "devDependencies": {
-    "puppeteer-core": "^23.11.1"
+    "node": ">=22.13"
   }
 }
