@@ -1,0 +1,10 @@
+# Proxy site: serves the escrow app on a netlify.app address while the app itself
+# keeps running on Render. Everything, including the API, is passed through.
+[build]
+  publish = "public"
+
+[[redirects]]
+  from = "/*"
+  to = "https://escrow-app-gtdb.onrender.com/:splat"
+  status = 200
+  force = true
