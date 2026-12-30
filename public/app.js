@@ -332,6 +332,14 @@ function settingsView() {
     ${middle ? `<div class="field"><label for="fee">عمولة الوسيط، بالميّة</label><input id="fee" inputmode="numeric" value="${state.feePct}" /></div>
     <div class="actions"><button class="btn primary" data-save-fee="1">احفظ العمولة</button></div>`
     : '<p class="muted">العمولة بيغيرها الوسيط المسؤول بس.</p>'}
+    <h2>تغيير الباسورد</h2>
+    <form id="passwordForm">
+      <div class="field"><label for="currentPassword">الباسورد الحالي</label><input id="currentPassword" name="current" type="password" autocomplete="current-password" required /></div>
+      <div class="field"><label for="newPassword">الباسورد الجديد</label><input id="newPassword" name="next" type="password" autocomplete="new-password" required /></div>
+      <div class="field"><label for="confirmPassword">تأكيد الباسورد الجديد</label><input id="confirmPassword" name="confirm" type="password" autocomplete="new-password" required /></div>
+      ${state.passwordError ? `<p class="error">${esc(state.passwordError)}</p>` : ''}
+      <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>غيّر الباسورد</button></div>
+    </form>
     <h2>معاملاتي</h2>
     ${ordersList(state.orders)}`;
 }
@@ -899,6 +907,32 @@ app.addEventListener('submit', async (event) => {
     } catch (error) {
       state.busy = false;
       state.error = error.message;
+      render();
+    }
+    return;
+  }
+
+  if (form.id === 'passwordForm') {
+    const current = form.current.value;
+    const next = form.next.value;
+    const confirmValue = form.confirm.value;
+    state.passwordError = '';
+    if (next !== confirmValue) {
+      state.passwordError = 'تأكيد الباسورد مش مطابق.';
+      render();
+      return;
+    }
+    state.busy = true;
+    render();
+    try {
+      await api('/api/password', { method: 'POST', body: { current, next } });
+      state.busy = false;
+      state.passwordError = '';
+      toast('الباسورد اتغير.');
+      render();
+    } catch (error) {
+      state.busy = false;
+      state.passwordError = error.message;
       render();
     }
     return;
