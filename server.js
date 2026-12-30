@@ -96,6 +96,16 @@ CREATE TABLE IF NOT EXISTS messages (
   body TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS support_messages (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  from_admin INTEGER NOT NULL DEFAULT 0,
+  auto INTEGER NOT NULL DEFAULT 0,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  read_by_admin INTEGER NOT NULL DEFAULT 0,
+  read_by_user INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -104,6 +114,9 @@ CREATE TABLE IF NOT EXISTS settings (
 
 async function initDb() {
   await pool.query(SCHEMA);
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS photo TEXT');
+  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT DEFAULT 'dark'");
+  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS lang TEXT DEFAULT 'ar'");
   await run('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
   const fee = await one("SELECT value FROM settings WHERE key = 'fee_pct'");
   if (!fee) await run("INSERT INTO settings(key, value) VALUES('fee_pct', '5')");
@@ -193,8 +206,13 @@ async function currentUser(req) {
   if (!token) return null;
   const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!session) return null;
-  const user = await prep('SELECT id, name, role, created_at FROM users WHERE id = ?').get(session.user_id);
-  return user || null;
+  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang FROM users WHERE id = ?').get(session.user_id);
+  if (!row) return null;
+  return {
+    id: row.id, name: row.name, role: row.role, created_at: row.created_at,
+    photoUrl: row.photo ? `/api/user-photo/${row.id}` : null,
+    theme: row.theme || 'dark', lang: row.lang || 'ar',
+  };
 }
 
 function setSessionCookie(res, token) {
@@ -244,6 +262,7 @@ function offerView(row) {
     note: row.note,
     createdAt: row.created_at,
     seller: row.owner_name,
+    sellerPhoto: row.owner_photo ? `/api/user-photo/${row.user_id}` : null,
     ownerId: row.user_id,
     photoUrl: row.photo ? (String(row.photo).startsWith('data:') ? `/api/photo/${row.id}` : `/uploads/${row.photo}`) : null,
     remaining: row.remaining == null ? row.amount : row.remaining,
@@ -269,14 +288,15 @@ function orderView(row) {
     status: row.status,
     middleSeen: !!row.middle_seen,
     createdAt: row.created_at,
-    seller: { id: row.seller_id, name: row.seller_name },
-    buyer: { id: row.buyer_id, name: row.buyer_name },
-    middle: { id: row.middle_id, name: row.middle_name },
+    seller: { id: row.seller_id, name: row.seller_name, photoUrl: row.seller_photo ? `/api/user-photo/${row.seller_id}` : null },
+    buyer: { id: row.buyer_id, name: row.buyer_name, photoUrl: row.buyer_photo ? `/api/user-photo/${row.buyer_id}` : null },
+    middle: { id: row.middle_id, name: row.middle_name, photoUrl: row.middle_photo ? `/api/user-photo/${row.middle_id}` : null },
   };
 }
 
 const orderSelect = `
-SELECT o.*, s.name AS seller_name, b.name AS buyer_name, m.name AS middle_name
+SELECT o.*, s.name AS seller_name, b.name AS buyer_name, m.name AS middle_name,
+       s.photo AS seller_photo, b.photo AS buyer_photo, m.photo AS middle_photo
 FROM orders o
 JOIN users s ON s.id = o.seller_id
 JOIN users b ON b.id = o.buyer_id
@@ -360,13 +380,39 @@ async function handleApi(req, res, pathname) {
     return res.end(buffer);
   }
 
+  const userPhotoMatch = pathname.match(/^\/api\/user-photo\/(\d+)$/);
+  if (userPhotoMatch && method === 'GET') {
+    const row = await prep('SELECT photo FROM users WHERE id = ?').get(Number(userPhotoMatch[1]));
+    const value = row && row.photo ? String(row.photo) : '';
+    const m = value.match(/^data:(image\/[a-z]+);base64,(.+)$/);
+    if (!m) return json(res, 404, { error: 'الصورة مش موجودة.' });
+    const buffer = Buffer.from(m[2], 'base64');
+    res.writeHead(200, { 'content-type': m[1], 'cache-control': 'public, max-age=86400' });
+    return res.end(buffer);
+  }
+
+  if (pathname === '/api/profile/photo' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const photo = typeof body.photo === 'string' ? body.photo.trim() : '';
+    if (!photo) {
+      await prep('UPDATE users SET photo = NULL WHERE id = ?').run(user.id);
+      return json(res, 200, { user: { ...user, photoUrl: null } });
+    }
+    const match = photo.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return json(res, 400, { error: 'الصورة لازم تكون JPG أو PNG أو WebP.' });
+    const stored = `data:image/${match[1]};base64,${match[2]}`;
+    await prep('UPDATE users SET photo = ? WHERE id = ?').run(stored, user.id);
+    return json(res, 200, { user: { ...user, photoUrl: `/api/user-photo/${user.id}` } });
+  }
+
   if (pathname === '/api/servers' && method === 'GET') {
     return json(res, 200, { servers: SERVERS });
   }
 
   if (pathname === '/api/offers' && method === 'GET') {
     const rows = await prep(`
-      SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id
+      SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id
       ORDER BY of.id DESC LIMIT 200
     `).all();
     return json(res, 200, { offers: rows.map(offerView) });
@@ -395,7 +441,7 @@ async function handleApi(req, res, pathname) {
     }
     const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
       .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount);
-    const row = await prep('SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
+    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
     return json(res, 200, { offer: offerView(row) });
   }
 
@@ -413,7 +459,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (offerMatch && method === 'GET') {
-    const row = await prep('SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
+    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
     return json(res, 200, { offer: offerView(row) });
   }
@@ -524,6 +570,21 @@ async function handleApi(req, res, pathname) {
     }
   }
 
+  if (pathname === '/api/prefs' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const theme = body.theme == null ? null : String(body.theme);
+    const lang = body.lang == null ? null : String(body.lang);
+    if (theme !== null && !['dark', 'light'].includes(theme)) return json(res, 400, { error: 'ثيم غير معروف.' });
+    if (lang !== null && !['ar', 'en', 'tr'].includes(lang)) return json(res, 400, { error: 'لغة غير معروفة.' });
+    if (theme) await prep('UPDATE users SET theme = ? WHERE id = ?').run(theme, user.id);
+    if (lang) await prep('UPDATE users SET lang = ? WHERE id = ?').run(lang, user.id);
+    const next = { ...user };
+    if (theme) next.theme = theme;
+    if (lang) next.lang = lang;
+    return json(res, 200, { user: next });
+  }
+
   if (pathname === '/api/settings' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     if (user.role !== 'middle') return json(res, 403, { error: 'الوسيط بس هو اللي بيغير العمولة.' });
@@ -532,6 +593,63 @@ async function handleApi(req, res, pathname) {
     if (!Number.isFinite(fee) || fee < 1 || fee > 50) return json(res, 400, { error: 'العمولة لازم تكون من 1 لـ50.' });
     await setSetting('fee_pct', fee);
     return json(res, 200, { feePct: fee });
+  }
+
+  if (pathname === '/api/support' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const isAdmin = user.role === 'middle';
+    const url = new URL(req.url, 'http://local');
+    const targetId = Number(url.searchParams.get('user') || 0);
+
+    if (isAdmin && !targetId) {
+      const rows = await prep(`
+        SELECT u.id, u.name, u.photo,
+               COUNT(*) FILTER (WHERE sm.from_admin = 0 AND sm.read_by_admin = 0) AS unread,
+               MAX(sm.created_at) AS last_at,
+               (SELECT body FROM support_messages x WHERE x.user_id = u.id ORDER BY x.id DESC LIMIT 1) AS last_body
+        FROM support_messages sm JOIN users u ON u.id = sm.user_id
+        GROUP BY u.id, u.name, u.photo
+        ORDER BY last_at DESC
+      `).all();
+      return json(res, 200, { threads: rows.map((r) => ({
+        userId: r.id, name: r.name,
+        photoUrl: r.photo ? `/api/user-photo/${r.id}` : null,
+        unread: Number(r.unread), lastAt: r.last_at, lastBody: r.last_body,
+      })) });
+    }
+
+    const threadUser = isAdmin ? targetId : user.id;
+    if (!threadUser) return json(res, 400, { error: 'حدد المحادثة.' });
+    const messages = await prep('SELECT id, from_admin, auto, body, created_at FROM support_messages WHERE user_id = ? ORDER BY id').all(threadUser);
+    if (isAdmin) await prep('UPDATE support_messages SET read_by_admin = 1 WHERE user_id = ? AND from_admin = 0').run(threadUser);
+    else await prep('UPDATE support_messages SET read_by_user = 1 WHERE user_id = ? AND from_admin = 1').run(threadUser);
+    const other = isAdmin ? await prep('SELECT id, name, photo FROM users WHERE id = ?').get(threadUser) : null;
+    return json(res, 200, {
+      messages: messages.map((m) => ({ id: m.id, fromAdmin: !!m.from_admin, auto: !!m.auto, body: m.body, createdAt: m.created_at })),
+      thread: other ? { userId: other.id, name: other.name, photoUrl: other.photo ? `/api/user-photo/${other.id}` : null } : null,
+    });
+  }
+
+  if (pathname === '/api/support' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const text = String(body.body || '').trim();
+    if (!text) return json(res, 400, { error: 'الرسالة فاضية.' });
+    if (text.length > 2000) return json(res, 400, { error: 'الرسالة طويلة.' });
+    const isAdmin = user.role === 'middle';
+    const targetId = isAdmin ? Number(body.userId || 0) : user.id;
+    if (!targetId) return json(res, 400, { error: 'حدد المحادثة.' });
+    await prep('INSERT INTO support_messages(user_id, from_admin, auto, body, created_at, read_by_admin, read_by_user) VALUES(?,?,?,?,?,?,?)')
+      .run(targetId, isAdmin ? 1 : 0, 0, text, now(), isAdmin ? 1 : 0, isAdmin ? 0 : 1);
+    if (!isAdmin) {
+      const count = Number((await prep('SELECT COUNT(*) AS n FROM support_messages WHERE user_id = ? AND from_admin = 0').get(user.id)).n);
+      if (count === 1) {
+        const auto = 'شكرًا لتواصلك. رسالتك وصلت للمسؤول، وهيرد عليك أول ما يفتح التطبيق.';
+        await prep('INSERT INTO support_messages(user_id, from_admin, auto, body, created_at, read_by_admin, read_by_user) VALUES(?,?,?,?,?,?,?)')
+          .run(user.id, 1, 1, auto, now(), 1, 0);
+      }
+    }
+    return json(res, 200, { ok: true });
   }
 
   if (pathname === '/api/stats' && method === 'GET') {
