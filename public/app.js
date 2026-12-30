@@ -294,7 +294,14 @@ function authView() {
       <button class="${isLogin ? 'on' : ''}" data-auth="login">تسجيل دخول</button>
       <button class="${isLogin ? '' : 'on'}" data-auth="register">حساب جديد</button>
     </div>
-    <form id="authForm">
+    ${!isLogin && google ? `<label class="agree-check">
+      <input type="checkbox" id="agree" name="agree" ${state.agreeTicked ? 'checked' : ''} />
+      <span>أوافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>، وبايع ومشتري كل معاملة موافقين عليها.</span>
+    </label>
+    <p class="info-note g-note" id="gNote">التسجيل بحساب جوجل بس. فعّل حسابك من جوجل الأول، وبعدين اضغط الزرار.</p>
+    <div id="gbtn" class="gbtn ${state.agreeTicked ? '' : 'locked'}"></div>
+    <div class="actions"><button class="btn" type="button" data-auth="login">عندي حساب بالفعل · دخول</button></div>` : ''}
+    ${!isLogin && google ? '' : `<form id="authForm">
       ${isLogin
         ? `<div class="field">
         <label for="name">رقم الموبايل أو الاسم</label>
@@ -321,9 +328,9 @@ function authView() {
         <button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>${isLogin ? 'دخول' : 'إنشاء الحساب'}</button>
       </div>
     </form>
-    ${google ? `<div class="or-line"><span>أو</span></div>
+    ${isLogin && google ? `<div class="or-line"><span>أو</span></div>
     <div id="gbtn" class="gbtn"></div>
-    <p class="info-note" style="text-align:center">بضغطك على تسجيل الدخول بجوجل انت موافق على اتفاقية الاستخدام.</p>` : ''}
+    <p class="info-note" style="text-align:center">بضغطك على تسجيل الدخول بجوجل انت موافق على اتفاقية الاستخدام.</p>` : ''}`}
     <p class="muted">أول حساب بيتعمل بيبقى الوسيط المسؤول عن التطبيق.</p>
     <div class="actions"><button class="btn" data-go="home">رجوع للسوق</button></div>
   </div>`;
@@ -1451,6 +1458,14 @@ app.addEventListener('submit', async (event) => {
   }
   state.busy = false;
   render();
+});
+
+app.addEventListener('change', (event) => {
+  if (event.target.id === 'agree') {
+    state.agreeTicked = event.target.checked;
+    const g = document.getElementById('gbtn');
+    if (g) g.classList.toggle('locked', !state.agreeTicked);
+  }
 });
 
 app.addEventListener('input', (event) => {
