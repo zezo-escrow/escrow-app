@@ -370,6 +370,18 @@ async function handleApi(req, res, pathname) {
   }
 
   const offerMatch = pathname.match(/^\/api\/offers\/(\d+)$/);
+  if (offerMatch && method === 'DELETE') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const id = Number(offerMatch[1]);
+    const offer = db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
+    if (!offer) return json(res, 404, { error: 'الإعلان مش موجود.' });
+    const isOwner = offer.user_id === user.id;
+    const isMiddle = user.role === 'middle';
+    if (!isOwner && !isMiddle) return json(res, 403, { error: 'مش مسموح تمسح الإعلان ده.' });
+    db.prepare('DELETE FROM offers WHERE id = ?').run(id);
+    return json(res, 200, { ok: true, id });
+  }
+
   if (offerMatch && method === 'GET') {
     const row = db.prepare('SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
