@@ -645,7 +645,7 @@ function newOfferView() {
   return `${header()}
     <h2>${edit ? 'عدّل الإعلان' : 'أضف إعلان'}</h2>
     <p class="muted">${edit
-      ? 'عدّل اللي انت عايزه واحفظ. الأوردرات اللي مفتوحة بتحتفظ بالسعر اللي اتفق عليه وقتها.'
+      ? 'عدّل اللي انت عايزه واحفظ. الكمية اللي هتكتبها هي المتاح دلوقتي زي ما هي. الأوردرات اللي مفتوحة بتحتفظ بالسعر اللي اتفق عليه وقتها.'
       : 'الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل.'}</p>
     ${edit
       ? `<div class="fact-line"><span>النوع</span><b>${esc(kindLabel(edit.kind))}</b></div>`
@@ -663,7 +663,7 @@ function newOfferView() {
       <div class="field"><label for="server">السيرفر</label>${state.servers.length
         ? `<select id="server" name="server" required>${state.servers.map((name) => `<option value="${esc(name)}" ${edit && edit.server === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>`
         : `<input id="server" name="server" placeholder="اكتب اسم السيرفر" value="${esc(edit ? edit.server : '')}" required />`}</div>
-      <div class="field"><label for="amount">الكمية، سلك</label><input id="amount" name="amount" inputmode="numeric" value="${edit ? edit.amount : ''}" required /></div>
+      <div class="field"><label for="amount">${edit ? 'الكمية المتاحة، سلك' : 'الكمية، سلك'}</label><input id="amount" name="amount" inputmode="numeric" value="${edit ? availableOf(edit) : ''}" required /></div>
       <div class="field"><label for="price">السعر الكلي، جنيه</label><input id="price" name="price" inputmode="numeric" value="${edit ? edit.price : ''}" required /></div>
       <div class="field">
         <label>طريقة الدفع</label>
