@@ -16,6 +16,9 @@ const state = {
   alerts: { pending: 0, orders: [] },
   servers: [],
   photo: null,
+  payments: [],
+  lang: 'ar',
+  theme: 'dark',
   error: '',
   busy: false,
 };
@@ -36,6 +39,10 @@ let pollTimer = null;
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang === 'ar' ? 'ج.م' : 'EGP'}`;
+const PAY_LABEL = { vodafone: 'فودافون كاش', binance: 'بينانس' };
+const payBadges = (list) => (list && list.length
+  ? `<div class="pay-badges">${list.map((m) => `<span class="pay-badge">${PAY_LABEL[m] || m}</span>`).join('')}</div>`
+  : '');
 const silk = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang === 'ar' ? 'سلك' : 'silk'}`;
 const dayOf = (iso) => new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long' }).format(new Date(iso));
 const kindLabel = (kind) => (kind === 'buy' ? 'بيشتري سلك' : 'بيبيع سلك');
@@ -273,6 +280,7 @@ function listingCard(offer) {
       <span class="listing-amount">${silk(available)}</span>
       <span class="listing-price">${money(price)}</span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
+      ${payBadges(offer.payments)}
       <span class="listing-meta seller-line">${offer.sellerPhoto ? `<img class="mini-avatar" src="${esc(offer.sellerPhoto)}" alt="" />` : ''}${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
     </span>
   </button>`;
@@ -622,6 +630,7 @@ async function loadSupport() {
 }
 
 function newOfferView() {
+  if (!state.payments || !state.payments.length) state.payments = ['vodafone', 'binance'];
   return `${header()}
     <h2>أضف إعلان</h2>
     <p class="muted">الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل.</p>
@@ -641,6 +650,14 @@ function newOfferView() {
         : '<input id="server" name="server" placeholder="اكتب اسم السيرفر" required />'}</div>
       <div class="field"><label for="amount">الكمية، سلك</label><input id="amount" name="amount" inputmode="numeric" required /></div>
       <div class="field"><label for="price">السعر الكلي، جنيه</label><input id="price" name="price" inputmode="numeric" required /></div>
+      <div class="field">
+        <label>طريقة الدفع</label>
+        <div class="pay-pick" id="payPick">
+          <button type="button" class="pay-opt ${(state.payments || []).includes('vodafone') ? 'on' : ''}" data-pay="vodafone">فودافون كاش</button>
+          <button type="button" class="pay-opt ${(state.payments || []).includes('binance') ? 'on' : ''}" data-pay="binance">بينانس</button>
+        </div>
+        <p class="info-note">اختار طريقة واحدة أو الاتنين.</p>
+      </div>
       <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" required /></div>
       <div class="field"><label for="note">ملاحظة (اختياري)</label><textarea id="note" name="note" rows="2"></textarea></div>
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
@@ -663,6 +680,7 @@ function offerView() {
       <div><dt>${available < offer.amount ? 'سعر المتاح' : 'السعر'}</dt><dd>${money(available < offer.amount ? Math.round((available * offer.price) / offer.amount) : offer.price)}</dd></div>
       <div><dt>سعر الألف</dt><dd>${money((offer.price / offer.amount) * 1000)}</dd></div>
       <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
+      <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>التواصل</dt><dd>${esc(offer.contact)}</dd></div>
       <div><dt>نزل</dt><dd>${esc(timeAgo(offer.createdAt))}</dd></div>
     </dl>
@@ -784,6 +802,7 @@ function orderView() {
       <div><dt>السعر</dt><dd>${money(order.price)}</dd></div>
       <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${money(order.fee)}</dd></div>
       <div><dt>صافي البايع</dt><dd>${money(order.netToSeller)}</dd></div>
+      <div><dt>طريقة الدفع</dt><dd>${(order.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>البايع</dt><dd class="party">${order.seller.photoUrl ? `<img class="mini-avatar" src="${esc(order.seller.photoUrl)}" alt="" />` : ''}${esc(order.seller.name)}${mine(order.seller.id) ? ' (انت)' : ''}</dd></div>
       <div><dt>المشتري</dt><dd class="party">${order.buyer.photoUrl ? `<img class="mini-avatar" src="${esc(order.buyer.photoUrl)}" alt="" />` : ''}${esc(order.buyer.name)}${mine(order.buyer.id) ? ' (انت)' : ''}</dd></div>
       <div><dt>الوسيط</dt><dd class="party">${order.middle.photoUrl ? `<img class="mini-avatar" src="${esc(order.middle.photoUrl)}" alt="" />` : ''}${esc(order.middle.name)}${isMiddle ? ' (انت)' : ''}</dd></div>
@@ -846,7 +865,10 @@ function render() {
     const box = document.getElementById('messages');
     if (box) box.scrollTop = box.scrollHeight;
   }
-  if (state.view === 'new') attachPhoto();
+  if (state.view === 'new') {
+    attachPhoto();
+    if (!state.payments || !state.payments.length) state.payments = ['vodafone', 'binance'];
+  }
   if (state.view === 'account') attachAvatar();
   if (state.view === 'offer') attachQty();
 }
@@ -1075,6 +1097,13 @@ app.addEventListener('click', async (event) => {
     const prev = (state.history || []).pop();
     return go(prev && prev !== state.view ? prev : 'home');
   }
+  if (target.dataset.pay) {
+    const key = target.dataset.pay;
+    const list = state.payments || [];
+    state.payments = list.includes(key) ? list.filter((m) => m !== key) : [...list, key];
+    target.classList.toggle('on', state.payments.includes(key));
+    return;
+  }
   if (target.dataset.supportOpen) {
     state.supportUser = Number(target.dataset.supportOpen);
     state.supportMessages = [];
@@ -1301,6 +1330,7 @@ app.addEventListener('submit', async (event) => {
       contact: form.contact.value.trim(),
       note: form.note.value.trim(),
       photo: state.photo,
+      payments: state.payments || [],
     };
     state.busy = true;
     try {
@@ -1308,6 +1338,7 @@ app.addEventListener('submit', async (event) => {
       await loadAll();
       state.busy = false;
       state.photo = null;
+      state.payments = ['vodafone', 'binance'];
       state.view = 'offers';
       render();
       toast('الإعلان اتنشر.');
