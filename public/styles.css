@@ -471,7 +471,7 @@ button.btn.danger:hover { background: #241a1a; }
   background: var(--card); border: 1px solid var(--hairline); border-radius: 16px;
 }
 .avatar.lg { width: 56px; height: 56px; font-size: 24px; }
-.profile-meta { display: flex; flex-direction: column; gap: 6px; }
+.profile-meta { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; flex: 1; text-align: start; }
 .profile-meta strong { font-size: 18px; }
 .profile-badge {
   align-self: flex-start; font-size: 12px; font-weight: 600;
@@ -565,3 +565,62 @@ button.btn.danger:hover { background: #241a1a; }
 .info-note { margin: 10px 0 0; font-size: 12px; color: #8f99a4; }
 .info-line { margin: 0 0 8px; font-size: 13.5px; line-height: 1.75; color: #cfd6de; }
 .info-line:last-child { margin-bottom: 0; }
+
+/* صورة البروفايل */
+.avatar-img { object-fit: cover; padding: 0; border: 0; }
+img.avatar { display: inline-block; }
+.photo-actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+button.btn.small, label.btn.small {
+  font-size: 12px; padding: 6px 12px; border-radius: 999px;
+  display: inline-flex; align-items: center; cursor: pointer;
+}
+.mini-avatar {
+  width: 16px; height: 16px; border-radius: 50%; object-fit: cover;
+  vertical-align: -3px; margin-inline-end: 5px;
+}
+.seller-line { display: inline-flex; align-items: center; gap: 2px; }
+dd.party { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+
+/* ===== الثيم الفاتح ===== */
+[data-theme="light"] {
+  --page: #f6f3ef;
+  --card: #ffffff;
+  --sand: #efeae4;
+  --ink: #1b1f24;
+  --ink-2: #5b6570;
+  --ink-4: #98a1ab;
+  --hairline: #e4ded7;
+  --teal: #d8412f;
+  --red: #d8412f;
+}
+[data-theme="light"] .tabbar { background: #ffffff; border-top-color: var(--hairline); }
+[data-theme="light"] .tab { color: #6b7580; }
+[data-theme="light"] .tab.is-active { color: var(--teal); }
+[data-theme="light"] .fab { background: var(--teal); color: #fff; }
+[data-theme="light"] .hero { background: linear-gradient(160deg, #fdece9 0%, #ffffff 62%); }
+[data-theme="light"] .hero-title,
+[data-theme="light"] .info-title,
+[data-theme="light"] .alert-card .alert-text,
+[data-theme="light"] .strip > span:first-child,
+[data-theme="light"] .profile-meta strong { color: var(--ink); }
+[data-theme="light"] .hero-text,
+[data-theme="light"] .info-line,
+[data-theme="light"] .steps li span { color: #4b545e; }
+[data-theme="light"] .hero-stat { background: #f7f2ee; }
+[data-theme="light"] .hero-stat span { color: #6b7580; }
+[data-theme="light"] .alert-card { background: #fff4f2; border-color: #f0c3bb; }
+[data-theme="light"] .strip { background: #ffffff; border-color: var(--hairline); }
+[data-theme="light"] .srv-chip { background: #f2eee9; border-color: #e4ded7; color: #2a3138; }
+[data-theme="light"] .msg { background: #f2eee9; }
+[data-theme="light"] .msg.mine { background: #fdece9; }
+[data-theme="light"] .seg button.on { background: #fdece9; }
+[data-theme="light"] .thumb.ph { background: #f2eee9; }
+[data-theme="light"] .row-icon { background: #f4f0eb; }
+[data-theme="light"] .iconbtn { background: #fff; }
+[data-theme="light"] .info-note { color: #6b7580; }
+
+/* شات الدعم */
+.avatar.small { width: 34px; height: 34px; font-size: 14px; }
+.tab-badge.inline { position: static; margin-inline-start: auto; }
+.support-messages { max-height: 52vh; overflow-y: auto; }
+.support-form { margin-top: 10px; }
