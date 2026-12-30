@@ -6,6 +6,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { Pool } = require('pg');
 
+// مفيش أي تخزين محلي: من غير DATABASE_URL السيرفر بيقف بصراحة بدل ما يشتغل على داتا مؤقتة.
+if (!process.env.DATABASE_URL) {
+  console.error('FATAL: DATABASE_URL is not set. Refusing to start without the Postgres database.');
+  process.exit(1);
+}
+
 const PORT = Number(process.env.PORT || 8080);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
