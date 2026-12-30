@@ -309,14 +309,13 @@ function authView() {
       </div>
       ${state.codeSent ? `<p class="info-note" style="text-align:center">الكود صالح 15 دقيقة.</p>` : ''}
     </div>` : ''}
-    ${!isLogin && google ? `<label class="agree-check">
+    ${!isLogin && google && !state.emailSignup ? `<label class="agree-check">
       <input type="checkbox" id="agree" name="agree" ${state.agreeTicked ? 'checked' : ''} />
       <span>أوافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>، وبايع ومشتري كل معاملة موافقين عليها.</span>
     </label>
-    <p class="info-note g-note" id="gNote">التسجيل بحساب جوجل بس. فعّل حسابك من جوجل الأول، وبعدين اضغط الزرار.</p>
-    <div id="gbtn" class="gbtn ${state.agreeTicked ? '' : 'locked'}"></div>
-    <div class="actions"><button class="btn" type="button" data-auth="login">عندي حساب بالفعل · دخول</button></div>` : ''}
-    ${(!isLogin && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') ? '' : `<form id="authForm">
+    <p class="info-note g-note" id="gNote">سجل بحساب جوجل، أو بالإيميل والكود تحت.</p>
+    <div id="gbtn" class="gbtn ${state.agreeTicked ? '' : 'locked'}"></div>` : ''}
+    ${(!isLogin && !state.emailSignup && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') ? '' : `<form id="authForm">
       ${isLogin
         ? `<div class="field">
         <label for="name">الإيميل أو الرقم أو الاسم</label>
@@ -353,7 +352,7 @@ function authView() {
         <button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>${isLogin ? 'دخول' : 'إنشاء الحساب'}</button>
       </div>
     </form>
-    ${isLogin && google ? `<div class="or-line"><span>أو</span></div>
+    ${google && !(!isLogin && !state.emailSignup) ? `<div class="or-line"><span>أو</span></div>
     <div id="gbtn" class="gbtn"></div>
     <p class="info-note" style="text-align:center">بضغطك على تسجيل الدخول بجوجل انت موافق على اتفاقية الاستخدام.</p>` : ''}`}
     <p class="muted">أول حساب بيتعمل بيبقى الوسيط المسؤول عن التطبيق.</p>
