@@ -326,6 +326,7 @@ function authView() {
         <label for="email">الإيميل</label>
         <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="name@gmail.com" dir="ltr" required />
         <p class="info-note">هيبعتلك كود تفعيل على الإيميل ده، والحساب مش هيتفتح غير لما تكتب الكود.</p>
+        <p class="info-note">مؤقتًا الكود بيوصل لإيميل صاحب الموقع بس لحد ما نربط دومين. للتسجيل حالًا استخدم جوجل تحت.</p>
       </div>
       <div class="field">
         <label for="name">اسمك في اللعبة (اختياري)</label>
