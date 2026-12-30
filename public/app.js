@@ -274,15 +274,24 @@ function availableOf(offer) {
   return offer.remaining == null ? offer.amount : offer.remaining;
 }
 
+function unitOf(offer) {
+  if (offer.unitPrice != null) return offer.unitPrice;
+  return Math.round((offer.price / offer.amount) * 1000);
+}
+
+function kOf(qty) {
+  return `${Math.round(qty / 1000).toLocaleString('en-US')}k`;
+}
+
 function listingCard(offer) {
   const available = availableOf(offer);
-  const price = offer.remainingPrice == null ? offer.price : offer.remainingPrice;
+  const unit = unitOf(offer);
   const partial = available < offer.amount;
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
       <span class="listing-amount">${silk(available)}</span>
-      <span class="listing-price">${money(price)}</span>
+      <span class="listing-price">${money(unit)} <span class="per-k">/ 1k</span></span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
       ${payBadges(offer.payments)}
       <span class="listing-meta seller-line">${offer.sellerPhoto ? `<img class="mini-avatar" src="${esc(offer.sellerPhoto)}" alt="" />` : ''}${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
@@ -663,8 +672,12 @@ function newOfferView() {
       <div class="field"><label for="server">السيرفر</label>${state.servers.length
         ? `<select id="server" name="server" required>${state.servers.map((name) => `<option value="${esc(name)}" ${edit && edit.server === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>`
         : `<input id="server" name="server" placeholder="اكتب اسم السيرفر" value="${esc(edit ? edit.server : '')}" required />`}</div>
-      <div class="field"><label for="amount">${edit ? 'الكمية المتاحة، سلك' : 'الكمية، سلك'}</label><input id="amount" name="amount" inputmode="numeric" value="${edit ? availableOf(edit) : ''}" required /></div>
-      <div class="field"><label for="price">السعر الكلي، جنيه</label><input id="price" name="price" inputmode="numeric" value="${edit ? edit.price : ''}" required /></div>
+      <div class="field"><label for="amount">${edit ? 'الكمية المتاحة، سلك' : 'الكمية، سلك'}</label>
+        <input id="amount" name="amount" inputmode="numeric" step="1000" placeholder="1000 · 2000 · 3000" value="${edit ? availableOf(edit) : ''}" required />
+        <p class="info-note">مضاعفات 1k بس: 1k، 2k، 3k وهكذا.</p>
+        <p class="error" id="amountHint" hidden>الكمية لازم تكون مضاعفات 1k (1000، 2000، 3000...).</p>
+      </div>
+      <div class="field"><label for="price">سعر الـ1k، جنيه</label><input id="price" name="price" inputmode="numeric" value="${edit ? unitOf(edit) : ''}" required /></div>
       <div class="field">
         <label>طريقة الدفع</label>
         <div class="pay-pick" id="payPick">
@@ -701,10 +714,9 @@ function offerView() {
     ${offer.photoUrl ? `<div class="offer-photo"><img src="${esc(offer.photoUrl)}" alt="صورة الإعلان" /></div>` : ''}
     <dl class="facts">
       <div><dt>السيرفر</dt><dd>${esc(offer.server)}</dd></div>
-      <div><dt>الكمية المتاحة</dt><dd>${silk(available)}</dd></div>
-      <div><dt>إجمالي الإعلان</dt><dd>${silk(offer.amount)}</dd></div>
-      <div><dt>${available < offer.amount ? 'سعر المتاح' : 'السعر'}</dt><dd>${money(available < offer.amount ? Math.round((available * offer.price) / offer.amount) : offer.price)}</dd></div>
-      <div><dt>سعر الألف</dt><dd>${money((offer.price / offer.amount) * 1000)}</dd></div>
+      <div><dt>الكمية المتاحة</dt><dd>${silk(available)} (${kOf(available)})</dd></div>
+      <div><dt>سعر الـ1k</dt><dd>${money(unitOf(offer))}</dd></div>
+      <div><dt>إجمالي المتاح</dt><dd>${money(Math.round((available / 1000) * unitOf(offer)))}</dd></div>
       <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>التواصل</dt><dd>${offer.contactHidden ? 'بيظهر بعد موافقة صاحب الإعلان' : esc(offer.contact || '—')}</dd></div>
@@ -735,10 +747,10 @@ function offerView() {
         : available <= 0
         ? '<div class="note">الإعلان خلص، مفيش كمية متاحة.</div>'
         : `<div class="field">
-          <label for="orderQty">الكمية اللي عايزها (المتاح ${silk(available)})</label>
-          <input id="orderQty" type="number" inputmode="numeric" min="1" max="${available}" step="1" value="${available}" />
+          <label for="orderQty">عايز كام؟ (المتاح ${kOf(available)})</label>
+          <select id="orderQty">${Array.from({ length: Math.floor(available / 1000) }, (_, i) => i + 1).map((k) => `<option value="${k * 1000}">${k.toLocaleString('en-US')}k · ${money(k * unitOf(offer))}</option>`).join('')}</select>
         </div>
-        <p class="muted" id="orderTotal">الإجمالي ${money(Math.round((available * offer.price) / offer.amount))} · سعر الألف ${money(Math.round((offer.price / offer.amount) * 1000))}</p>
+        <p class="muted" id="orderTotal">الإجمالي ${money(Math.round((available / 1000) * unitOf(offer)))} · سعر الـ1k ${money(unitOf(offer))}</p>
         <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>اطلب أوردر</button>
         <p class="info-note">الطلب بيروح لصاحب الإعلان يوافق أو يرفض. مفيش شات ولا وسيلة تواصل غير بعد الموافقة.</p></div>`}
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
@@ -785,12 +797,12 @@ function myOrderCard(order) {
 function offerNoOrderCard(offer, hasOrder) {
   const left = availableOf(offer);
   const partial = left < offer.amount;
-  const leftPrice = partial ? Math.round((left * offer.price) / offer.amount) : offer.price;
+  const leftPrice = Math.round((left / 1000) * unitOf(offer));
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
       <span class="listing-amount">${silk(left)}</span>
-      <span class="listing-price">${money(leftPrice)}</span>
+      <span class="listing-price">${money(unitOf(offer))} <span class="per-k">/ 1k</span></span>
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
       <span class="listing-meta">${partial ? `فاضل من ${silk(offer.amount)}` : 'الكمية كاملة'} · ${hasOrder ? 'عليه أوردر' : 'مفيش عليه أوردر'}</span>
     </span>
@@ -869,7 +881,7 @@ function orderView() {
         : STATUS_STEPS.map((step, index) => `<li class="${index <= stepIndex ? 'done' : ''}"><span class="dot"></span><span>${step.label}</span></li>`).join('')}
     </ol>
     <dl class="facts">
-      <div><dt>الكمية</dt><dd>${silk(order.amount)}</dd></div>
+      <div><dt>الكمية</dt><dd>${silk(order.amount)} (${kOf(order.amount)})</dd></div>
       <div><dt>السعر</dt><dd>${money(order.price)}</dd></div>
       <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${money(order.fee)}</dd></div>
       <div><dt>صافي البايع</dt><dd>${money(order.netToSeller)}</dd></div>
@@ -942,6 +954,7 @@ function render() {
   }
   if (state.view === 'new') {
     attachPhoto();
+    attachAmountGuard();
     if (!state.payments || !state.payments.length) state.payments = ['vodafone', 'binance'];
   }
   if (state.view === 'account') attachAvatar();
@@ -953,12 +966,34 @@ function attachQty() {
   const total = document.getElementById('orderTotal');
   const offer = state.selectedOffer;
   if (!box || !total || !offer) return;
-  const unit = offer.price / offer.amount;
-  box.addEventListener('input', () => {
+  const unit = unitOf(offer);
+  const paint = () => {
     const n = Number(box.value);
-    const value = Number.isFinite(n) && n > 0 ? Math.round(n * unit) : 0;
-    total.textContent = `الإجمالي ${money(value)} · سعر الألف ${money(Math.round(unit * 1000))}`;
+    const value = Number.isFinite(n) && n > 0 ? Math.round((n / 1000) * unit) : 0;
+    total.textContent = `الإجمالي ${money(value)} · سعر الـ1k ${money(unit)}`;
+  };
+  box.addEventListener('change', paint);
+  paint();
+}
+
+function attachAmountGuard() {
+  const box = document.getElementById('amount');
+  const hint = document.getElementById('amountHint');
+  if (!box) return;
+  const check = () => {
+    const n = Number(box.value);
+    const bad = box.value !== '' && (!Number.isFinite(n) || n < 1000 || n % 1000 !== 0);
+    box.classList.toggle('bad', bad);
+    if (hint) hint.hidden = !bad;
+    return !bad;
+  };
+  box.addEventListener('input', () => {
+    box.value = box.value.replace(/[^0-9]/g, '');
+    check();
   });
+  box.addEventListener('blur', check);
+  box.dataset.valid = '1';
+  window.__amountOk = check;
 }
 
 function attachAvatar() {
@@ -1471,6 +1506,11 @@ app.addEventListener('submit', async (event) => {
   if (form.id === 'offerForm') {
     const edit = state.editing || null;
     const kind = edit ? edit.kind : (document.querySelector('#kindSeg button.on')?.dataset.kind || 'sell');
+    const amountValue = Math.round(Number(form.amount.value));
+    if (!Number.isFinite(amountValue) || amountValue < 1000 || amountValue % 1000 !== 0) {
+      if (window.__amountOk) window.__amountOk();
+      return toast('الكمية لازم تكون مضاعفات 1k: 1000، 2000، 3000...');
+    }
     const pays = state.payments || [];
     const vf = (document.getElementById('vodafone')?.value || '').trim();
     const bn = (document.getElementById('binance')?.value || '').trim();
@@ -1481,8 +1521,8 @@ app.addEventListener('submit', async (event) => {
     const payload = {
       kind,
       server: form.server.value.trim(),
-      amount: Number(form.amount.value),
-      price: Number(form.price.value),
+      amount: amountValue,
+      unitPrice: Number(form.price.value),
       contact: form.contact.value.trim(),
       note: form.note.value.trim(),
       photo: state.photo,
