@@ -314,7 +314,7 @@ function authView() {
       <span>أوافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>، وبايع ومشتري كل معاملة موافقين عليها.</span>
     </label>
     <p class="info-note g-note" id="gNote">سجل بحساب جوجل، أو بالإيميل والكود تحت.</p>
-    <div id="gbtn" class="gbtn ${state.agreeTicked ? '' : 'locked'}"></div>` : ''}
+    <a class="gbtn-own ${state.agreeTicked ? '' : 'locked'}" href="/auth/google/start"><span class="gicon" aria-hidden="true">G</span>المتابعة بحساب جوجل</a>` : ''}
     ${(!isLogin && !state.emailSignup && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') ? '' : `<form id="authForm">
       ${isLogin
         ? `<div class="field">
@@ -353,8 +353,8 @@ function authView() {
       </div>
     </form>
     ${google && !(!isLogin && !state.emailSignup) ? `<div class="or-line"><span>أو</span></div>
-    <div id="gbtn" class="gbtn"></div>
-    <p class="info-note" style="text-align:center">بضغطك على تسجيل الدخول بجوجل انت موافق على اتفاقية الاستخدام.</p>` : ''}`}
+    <a class="gbtn-own" href="/auth/google/start"><span class="gicon" aria-hidden="true">G</span>المتابعة بحساب جوجل</a>
+    <p class="info-note" style="text-align:center">بضغطك على المتابعة بجوجل انت موافق على اتفاقية الاستخدام.</p>` : ''}`}
     <p class="muted">أول حساب بيتعمل بيبقى الوسيط المسؤول عن التطبيق.</p>
     <div class="actions"><button class="btn" data-go="home">رجوع للسوق</button></div>
   </div>`;
@@ -1115,7 +1115,6 @@ function render() {
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
     app.innerHTML = authView();
     applyI18nDom(app);
-    mountGoogle();
     return;
   }
   const views = {
@@ -1139,7 +1138,6 @@ function render() {
   const withTabs = TAB_VIEWS.includes(state.view);
   app.innerHTML = `${body}${tabbar()}`;
   applyI18nDom(app);
-  mountGoogle();
   if (state.view === 'order') {
     const box = document.getElementById('messages');
     if (box) box.scrollTop = box.scrollHeight;
@@ -1318,46 +1316,6 @@ async function loadRequests() {
   } catch {
     state.requests = { incoming: [], outgoing: [] };
   }
-}
-
-function mountGoogle() {
-  if (!state.googleClientId || state.view !== 'auth') return;
-  const host = document.getElementById('gbtn');
-  if (!host) return;
-  const draw = () => {
-    if (!window.google || !window.google.accounts || !host.isConnected) return;
-    window.google.accounts.id.initialize({
-      client_id: state.googleClientId,
-      callback: async (resp) => {
-        try {
-          await api('/api/auth/google', { method: 'POST', body: { credential: resp.credential } });
-          const me = await api('/api/me');
-          state.me = me.user;
-          state.feePct = me.feePct;
-          if (me.user?.lang) state.lang = me.user.lang;
-          if (me.user?.theme) state.theme = me.user.theme;
-          applyChrome();
-          await loadAll().catch(() => {});
-          await loadRequests().catch(() => {});
-          await loadAlerts().catch(() => {});
-          state.view = 'home';
-          render();
-        } catch (error) {
-          state.error = error.message;
-          render();
-        }
-      },
-    });
-    window.google.accounts.id.renderButton(host, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', locale: 'ar', width: 300 });
-  };
-  if (window.google && window.google.accounts) return draw();
-  if (document.getElementById('gsi-script')) return;
-  const script = document.createElement('script');
-  script.id = 'gsi-script';
-  script.src = 'https://accounts.google.com/gsi/client';
-  script.async = true;
-  script.onload = draw;
-  document.head.appendChild(script);
 }
 
 async function boot() {
