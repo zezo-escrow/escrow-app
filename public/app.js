@@ -12,6 +12,8 @@ const state = {
   sendingChat: false,
   orderMethod: null,
   currency: 'all',
+  sort: 'newest',
+  usdEgp: 50,
   selectedOffer: null,
   query: '',
   kind: 'all',
@@ -449,9 +451,44 @@ function filterBar() {
   </div>`;
 }
 
+// سعر الألف بالدولار: بنقارن بيه بين إعلان بالجنيه وإعلان بالدولار.
+function priceInUsd(offer) {
+  const usd = Number(offer.unitPriceUsd || 0);
+  if (usd > 0) return usd;
+  const egp = Number(unitOf(offer) || 0);
+  const rate = Number(state.usdEgp) > 0 ? Number(state.usdEgp) : 50;
+  return egp > 0 ? egp / rate : Number.MAX_SAFE_INTEGER;
+}
+
+const SORTS = [
+  { key: 'newest', label: 'الأحدث' },
+  { key: 'price_asc', label: 'أقل سعر' },
+  { key: 'amount_desc', label: 'الكمية' },
+];
+
+function sortOffers(items) {
+  const list = [...items];
+  if (state.sort === 'price_asc') {
+    list.sort((a, b) => priceInUsd(a) - priceInUsd(b) || b.id - a.id);
+  } else if (state.sort === 'amount_desc') {
+    list.sort((a, b) => (availableOf(b) - availableOf(a)) || b.id - a.id);
+  } else {
+    list.sort((a, b) => b.id - a.id);
+  }
+  return list;
+}
+
+function sortBar() {
+  return `<div class="sort-bar" role="group" aria-label="ترتيب الإعلانات">
+    <span class="sort-label">ترتيب</span>
+    ${SORTS.map((item) => `<button type="button" class="sort-chip ${(state.sort || 'newest') === item.key ? 'on' : ''}" data-sort="${item.key}">${item.label}</button>`).join('')}
+  </div>`;
+}
+
 function listBlock() {
-  const items = state.offers.filter(matches);
+  const items = sortOffers(state.offers.filter(matches));
   return `${filterBar()}
+    ${sortBar()}
     <p class="result-count">${adsLabel(items.length)}</p>
     <div class="listings">${items.length ? items.map(listingCard).join('') : `<p class="muted">${state.offers.length ? 'مفيش إعلانات مطابقة. جرب كلمة تانية أو غيّر الفلتر.' : 'مفيش إعلانات لسه. انشر إعلانك وابدا الوساطة.'}</p>`}</div>`;
 }
@@ -1497,6 +1534,7 @@ async function boot() {
     const cfg = await api('/api/config');
     state.googleClientId = cfg.googleClientId || null;
     state.emailSignup = !!cfg.emailSignup;
+    state.usdEgp = Number(cfg.usdEgp) > 0 ? Number(cfg.usdEgp) : 50;
   } catch { state.googleClientId = null; }
   try {
     const me = await api('/api/me');
@@ -1510,6 +1548,8 @@ async function boot() {
   }
   if (!state.me) {
     try {
+      const savedSort = localStorage.getItem('sm.sort');
+      if (savedSort && ['newest', 'price_asc', 'amount_desc'].includes(savedSort)) state.sort = savedSort;
       const savedLang = localStorage.getItem('sm.lang');
       const savedTheme = localStorage.getItem('sm.theme');
       if (savedLang) state.lang = savedLang;
@@ -1789,6 +1829,13 @@ app.addEventListener('click', async (event) => {
   if (target.dataset.cur) {
     state.currency = target.dataset.cur;
     document.querySelectorAll('[data-cur]').forEach((b) => b.classList.toggle('on', b.dataset.cur === state.currency));
+    updateList();
+    return;
+  }
+  if (target.dataset.sort) {
+    state.sort = target.dataset.sort;
+    try { localStorage.setItem('sm.sort', state.sort); } catch {}
+    document.querySelectorAll('[data-sort]').forEach((b) => b.classList.toggle('on', b.dataset.sort === state.sort));
     updateList();
     return;
   }
