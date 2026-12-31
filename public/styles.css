@@ -839,4 +839,4 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 
 /* المفضلة */
 .fav-item { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-.fav-item .btn { align-self: flex-end; }
+.fav-item .btn { align-self: flex-start; }
