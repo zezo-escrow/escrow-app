@@ -921,6 +921,7 @@ function menuView() {
       <button class="tile" data-go="settings">${menuIcon('gear')}<span>الإعدادات</span><span class="tile-sub">العمولة ${state.feePct} بالميّة</span></button>
     </div>
     <div class="rows">
+      ${menuRow('notices', 'bell', 'الإشعارات', (state.alerts?.notices || 0) ? `${state.alerts.notices} جديد` : 'كل اللي حصل على حسابك')}
       ${menuRow('wallet', 'card', 'المحفظة', 'رصيدك وإيداع وسحب')}
       ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
       ${state.me?.role === 'middle' ? menuRow('adminwallet', 'card', 'طلبات المحفظة', 'إيداع وسحب وأرقام المحفظة') : ''}
@@ -1784,7 +1785,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices'];
 
 
 /* ===================== المحفظة ===================== */
@@ -1987,6 +1988,39 @@ async function decideWalletRequest(id, action) {
   render();
 }
 
+/* ===================== الإشعارات ===================== */
+async function loadNotices() {
+  try {
+    const data = await api('/api/notices');
+    state.notices = data.notices || [];
+    state.noticesUnread = data.unread || 0;
+  } catch (error) {
+    state.noticesError = error.message;
+  }
+}
+
+async function markNoticesRead() {
+  try {
+    await api('/api/notices/read', { method: 'POST', body: {} });
+    state.alerts = { ...(state.alerts || {}), notices: 0 };
+  } catch {}
+}
+
+function noticesView() {
+  const list = state.notices || [];
+  return `${header()}
+    <h2>الإشعارات</h2>
+    <p class="muted">كل اللي حصل على حسابك: طلبات، تغيير حالة أوردرات، تحذيرات، ونزاعات.</p>
+    ${list.length ? `<div class="rows">${list.map((n) => `<div class="row-item static-row">
+        <span class="row-icon">${n.kind === 'warn' ? '!' : '•'}</span>
+        <span class="row-body">
+          <span class="row-title">${esc(n.body)}</span>
+          <span class="row-sub">${dayOf(n.createdAt)}${n.readAt ? '' : ' · جديد'}</span>
+        </span>
+      </div>`).join('')}</div>` : '<p class="muted">مفيش إشعارات لسه. لما يحصل جديد على أوردراتك هيظهر هنا.</p>'}
+  `;
+}
+
 function render() {
   applyChrome();
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
@@ -2022,6 +2056,7 @@ function render() {
     wallet: walletView,
     adminwallet: adminWalletView,
     adminledger: userLedgerView,
+    notices: noticesView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
@@ -2360,6 +2395,7 @@ function go(view) {
   if (view === 'settings') loadWallet().then(render).catch(() => render());
   if (view === 'adminwallet') loadAdminWallet().then(render).catch(() => render());
   if (view === 'adminledger') loadUserLedger().then(render).catch(() => render());
+  if (view === 'notices') loadNotices().then(() => { markNoticesRead(); render(); }).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
