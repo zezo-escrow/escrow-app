@@ -623,7 +623,11 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/config' && method === 'GET') {
-    return json(res, 200, { googleClientId: await googleClientId(), emailSignup: !!(await mailerConfig()) });
+    return json(res, 200, {
+      googleClientId: await googleClientId(),
+      emailSignup: !!(await mailerConfig()),
+      usdEgp: Number(await getSetting('usd_egp', '50')),
+    });
   }
 
   if (pathname === '/api/agree' && method === 'POST') {
