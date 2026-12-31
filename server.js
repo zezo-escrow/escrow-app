@@ -1200,6 +1200,28 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true, paused: paused === 1 });
   }
 
+
+// ===== أرقام الموبايل المصرية: لازم 11 رقم تبدأ بـ01 =====
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+function normalizePhone(raw) {
+  let d = String(raw == null ? '' : raw)
+    .replace(/[٠-٩]/g, (c) => String(AR_DIGITS.indexOf(c)))
+    .replace(/[۰-۹]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)))
+    .replace(/[\s\-()]/g, '');
+  if (d.startsWith('+20')) d = '0' + d.slice(3);
+  else if (d.startsWith('0020')) d = '0' + d.slice(4);
+  else if (d.startsWith('20') && d.length === 12) d = '0' + d.slice(2);
+  return d;
+}
+function isEgMobile(d) { return /^01[0125]\d{8}$/.test(d); }
+// وسيلة التواصل ممكن تكون رقم موبايل أو يوزر ديسكورد/واتساب
+function contactLooksNumeric(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return false;
+  return /^[+\d\s\-()٠-٩]+$/.test(t);
+}
+const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبدأ بـ01 (مثال: 01012345678).';
+
   if (pathname === '/api/offers' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     if (user.blockedAds) return json(res, 403, { error: 'المسؤول منعك من تنزيل إعلانات جديدة. كلّمه من صفحة المساعدة والدعم.', blockedAds: true });
@@ -1224,9 +1246,11 @@ async function handleApi(req, res, pathname) {
         limit: true,
       });
     }
-    const vodafone = String(body.vodafone || '').trim().slice(0, 40);
+    const vodafone = normalizePhone(body.vodafone).slice(0, 20);
     const binance = String(body.binance || '').trim().slice(0, 60);
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
+    if (payments.includes('vodafone') && !isEgMobile(vodafone)) return json(res, 400, { error: PHONE_ERR, phoneInvalid: true });
+    if (contactLooksNumeric(contact) && !isEgMobile(normalizePhone(contact))) return json(res, 400, { error: 'رقم التواصل ناقص. ' + PHONE_ERR, phoneInvalid: true });
     if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
@@ -1308,9 +1332,12 @@ async function handleApi(req, res, pathname) {
     if (wantsUsd && (!Number.isFinite(unitPriceUsd) || unitPriceUsd <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالدولار.` });
     const price = wantsEgp ? Math.round((amount / 1000) * unitPrice) : 0;
     const priceUsd = wantsUsd ? Math.round((amount / 1000) * unitPriceUsd * 100) / 100 : null;
-    const vodafone = String(body.vodafone == null ? (row.vodafone || '') : body.vodafone).trim().slice(0, 40);
+    const vodafone = normalizePhone(body.vodafone == null ? (row.vodafone || '') : body.vodafone).slice(0, 20);
     const binance = String(body.binance == null ? (row.binance || '') : body.binance).trim().slice(0, 60);
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
+    if (payments.includes('vodafone') && !isEgMobile(vodafone)) return json(res, 400, { error: PHONE_ERR, phoneInvalid: true });
+    const contactNow = String(body.contact == null ? (row.contact || '') : body.contact).trim();
+    if (contactLooksNumeric(contactNow) && !isEgMobile(normalizePhone(contactNow))) return json(res, 400, { error: 'رقم التواصل ناقص. ' + PHONE_ERR, phoneInvalid: true });
     if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
     let photoName = row.photo;
     if (body.removePhoto) photoName = null;
