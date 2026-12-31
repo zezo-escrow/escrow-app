@@ -1432,7 +1432,8 @@ function agreementState(order) {
 function orderView() {
   const order = state.order;
   if (!order) return `${header()}<p class="muted">اختار أوردر الأول.</p>`;
-  const stepIndex = STATUS_STEPS.findIndex((s) => s.key === order.status);
+  const stepKey = order.status === 'disputed' && state.orderDispute?.previousStatus ? state.orderDispute.previousStatus : order.status;
+  const stepIndex = STATUS_STEPS.findIndex((s) => s.key === stepKey);
   const isMiddle = order.middle.id === state.me?.id;
   const canMove = state.me?.role === 'middle';
   const next = NEXT[order.status];
@@ -1545,6 +1546,7 @@ async function sendDispute() {
     toast('النزاع وصل للمسؤول، والأوردر اتوقف لحد ما يتراجع.');
     const res = await api('/api/orders/' + order.id);
     state.order = res.order;
+    state.orderDispute = res.dispute || null;
     render();
   } catch (e) {
     state.disputeError = e.message || 'النزاع مروحش، جرب تاني.';
