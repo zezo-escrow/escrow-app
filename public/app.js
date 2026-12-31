@@ -46,7 +46,7 @@ const STATUS_STEPS = [
   { key: 'paid', label: 'الفلوس اتأكدت' },
   { key: 'done', label: 'تم التسليم' },
 ];
-const STATUS_LABEL = { requested: 'طلب جديد', silk: 'السلك محجوز', paid: 'الدفع اتأكد', done: 'تم التسليم', canceled: 'ملغي' };
+const STATUS_LABEL = { requested: 'طلب جديد', silk: 'السلك محجوز', paid: 'الدفع اتأكد', done: 'تم التسليم', canceled: 'ملغي', disputed: 'نزاع مفتوح' };
 const NEXT = { requested: 'silk', silk: 'paid', paid: 'done' };
 const NEXT_LABEL = { silk: 'استلمت السلك في اللعبة', paid: 'الفلوس اتأكدت', done: 'سلّمت السلك للمشتري' };
 
@@ -925,6 +925,7 @@ function menuView() {
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
       ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
+      ${state.me?.role === 'middle' ? menuRow('admindisputes', 'doc', 'النزاعات', 'أوردرات موقوفة لحد ما تحلها') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
@@ -997,6 +998,11 @@ function settingsView() {
       <h3 class="info-title">أرقام التطبيق</h3>
       <p class="info-note">التداول والعمولات ومتوسط وقت التسليم، وتنزيل كل الأوردرات.</p>
       <div class="actions"><button class="btn" data-go="adminstats">افتح الأرقام</button></div>
+    </section>
+    <section class="info-card">
+      <h3 class="info-title">النزاعات</h3>
+      <p class="info-note">أوردرات اتحبس فيها الشغل: رجّعها زي ما كانت أو الغيها.</p>
+      <div class="actions"><button class="btn" data-go="admindisputes">شوف النزاعات</button></div>
     </section>
     <section class="info-card">
       <h3 class="info-title">البلاغات</h3>
@@ -1464,10 +1470,97 @@ function orderView() {
     ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${moneyIn(order.fee, order.currency)} وصافي البايع ${moneyIn(order.netToSeller, order.currency)}.</p>` : ''}
     ${order.status !== 'done' && order.status !== 'canceled'
       ? `<div class="actions"><button class="btn ghost" data-status="canceled">إلغاء الأوردر</button></div>` : ''}
+    ${order.status === 'disputed' ? `<div class="note danger-note">الأوردر ده عليه نزاع مفتوح، والخطوات واقفة لحد ما المسؤول يحله. ${state.orderDispute ? `السبب: ${esc(state.orderDispute.reason)}` : ''}</div>` : ''}
+    ${disputeBlock(order)}
     ${order.status === 'done' ? `<div class="actions"><a class="btn" href="/r/${encodeURIComponent(order.code)}" target="_blank" rel="noopener">إيصال الأوردر</a><button class="btn ghost" data-share-receipt="${esc(order.code)}">شارك الإيصال</button></div>` : ''}
     ${ratingBlock(order, mine)}
     ${chatBlock()}
     <div class="actions"><button class="btn" data-go="orders">كل الأوردرات</button></div>`;
+}
+
+function disputeBlock(order) {
+  if (order.status === 'disputed' || order.status === 'done' || order.status === 'canceled') return '';
+  const mine = (id) => id === state.me?.id;
+  if (!(mine(order.seller.id) || mine(order.buyer.id) || mine(order.middle.id))) return '';
+  if (state.disputeForm) {
+    const REASONS = ['السلك مش وصل', 'الفلوس مش وصلت', 'الطرف التاني مش بيرد', 'الكمية أو السعر مش زي الاتفاق', 'حاجة تانية'];
+    return `<section class="info-card">
+      <h3 class="info-title">افتح نزاع</h3>
+      <p class="info-note">النزاع بيوقف الأوردر لحد ما المسؤول يراجعه ويقرر. استخدمه لما الاتفاق يتعطل بجد.</p>
+      <div class="chips">${REASONS.map((x) => `<button type="button" class="chip${state.disputeReason === x ? ' is-active' : ''}" data-dispute-reason="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div class="field"><label for="disputeDetails">احكي اللي حصل</label><textarea id="disputeDetails" maxlength="600" rows="3" placeholder="اكتب التفاصيل اللي تساعد المسؤول يقرر">${esc(state.disputeDetails || '')}</textarea></div>
+      ${state.disputeError ? `<p class="error">${esc(state.disputeError)}</p>` : ''}
+      <div class="actions">
+        <button class="btn primary" data-send-dispute="1">ابعت النزاع للمسؤول</button>
+        <button class="btn ghost" data-cancel-dispute="1">إلغاء</button>
+      </div>
+    </section>`;
+  }
+  return `<div class="actions"><button class="btn ghost" data-open-dispute="1">افتح نزاع على الأوردر</button></div>`;
+}
+
+function adminDisputesView() {
+  const list = state.adminDisputes || [];
+  const open = list.filter((d) => d.status === 'open').length;
+  if (!list.length) return `${header()}<h2>النزاعات</h2><p class="muted">مفيش نزاعات لسه.</p>`;
+  const rows = list.map((d) => `<div class="acct-row">
+      <div class="acct-head">
+        <span class="avatar small">${esc((d.reason || '?').charAt(0))}</span>
+        <div class="acct-main">
+          <b>${esc(d.reason)}</b>
+          <span class="muted">أوردر ${esc(d.code)} · ${esc(d.server)} · ${esc(d.opener)} · ${esc(timeAgo(d.createdAt))}</span>
+        </div>
+      </div>
+      ${d.details ? `<p class="acct-note">${esc(d.details)}</p>` : ''}
+      ${d.status === 'open'
+        ? `<div class="admin-inline-actions">
+             <button class="btn small primary" data-resolve-dispute="${d.id}" data-action="resume">رجّع الأوردر زي ما كان</button>
+             <button class="btn small danger" data-resolve-dispute="${d.id}" data-action="cancel">الغي الأوردر</button>
+           </div>`
+        : `<p class="muted">${esc(d.resolution || 'اتقفل')}</p>`}
+    </div>`).join('');
+  return `${header()}<h2>النزاعات${open ? ` · ${open} مفتوح` : ''}</h2>
+    <p class="muted">أوردرات اتحبس فيها الشغل لحد ما تقرر. "رجّع زي ما كان" بيكمّل من نفس الخطوة، و"الغي الأوردر" بيرجّع الكمية للإعلان.</p>
+    ${rows}`;
+}
+
+async function loadAdminDisputes() {
+  if (!state.me || state.me.role !== 'middle') { state.adminDisputes = []; return; }
+  try {
+    const res = await api('/api/admin/disputes');
+    state.adminDisputes = res.disputes || [];
+  } catch { state.adminDisputes = []; }
+}
+
+async function sendDispute() {
+  const order = state.order;
+  if (!order) return;
+  if (!state.disputeReason) { state.disputeError = 'اختار سبب النزاع.'; render(); return; }
+  const box = document.getElementById('disputeDetails');
+  try {
+    await api(`/api/orders/${order.id}/dispute`, { method: 'POST', body: { reason: state.disputeReason, details: box ? box.value : '' } });
+    state.disputeForm = false;
+    state.disputeReason = '';
+    state.disputeError = '';
+    toast('النزاع وصل للمسؤول، والأوردر اتوقف لحد ما يتراجع.');
+    const res = await api('/api/orders/' + order.id);
+    state.order = res.order;
+    render();
+  } catch (e) {
+    state.disputeError = e.message || 'النزاع مروحش، جرب تاني.';
+    render();
+  }
+}
+
+async function resolveDispute(id, action) {
+  try {
+    await api('/api/admin/disputes/' + id, { method: 'POST', body: { action } });
+    await loadAdminDisputes();
+    toast(action === 'cancel' ? 'الأوردر اتلغى والكمية رجعت للإعلان.' : 'الأوردر رجع زي ما كان.');
+    render();
+  } catch (e) {
+    toast(e.message || 'مش قادرين نحل النزاع دلوقتي.');
+  }
 }
 
 function ratingBlock(order, mine) {
@@ -1501,7 +1594,9 @@ async function loadOrderRatings() {
   try {
     const res = await api('/api/orders/' + state.order.id);
     state.orderRatings = res.ratings || [];
-  } catch { state.orderRatings = []; }
+    state.orderDispute = res.dispute || null;
+    if (res.order && res.order.status) state.order = { ...state.order, status: res.order.status };
+  } catch { state.orderRatings = []; state.orderDispute = null; }
 }
 
 async function sendRating() {
@@ -1537,7 +1632,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'report'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report'];
 
 function render() {
   applyChrome();
@@ -1558,6 +1653,7 @@ function render() {
     adminusers: adminUsersView,
     adminstats: adminStatsView,
     adminreports: adminReportsView,
+    admindisputes: adminDisputesView,
     report: reportView,
     terms: termsView,
     agreement: agreementView,
@@ -1832,6 +1928,7 @@ function go(view) {
   if (view === 'adminusers') loadAdminUsers().then(render).catch(() => render());
   if (view === 'adminstats') loadAdminStats().then(render).catch(() => render());
   if (view === 'adminreports') loadAdminReports().then(render).catch(() => render());
+  if (view === 'admindisputes') loadAdminDisputes().then(render).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
@@ -2111,6 +2208,34 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.openDispute) {
+    state.disputeForm = true;
+    state.disputeReason = '';
+    state.disputeError = '';
+    render();
+    return;
+  }
+  if (target.dataset.cancelDispute) {
+    state.disputeForm = false;
+    state.disputeError = '';
+    render();
+    return;
+  }
+  if (target.dataset.disputeReason) {
+    state.disputeReason = target.dataset.disputeReason;
+    const box = document.getElementById('disputeDetails');
+    state.disputeDetails = box ? box.value : state.disputeDetails;
+    render();
+    return;
+  }
+  if (target.dataset.sendDispute) {
+    sendDispute();
+    return;
+  }
+  if (target.dataset.resolveDispute) {
+    resolveDispute(Number(target.dataset.resolveDispute), target.dataset.action);
     return;
   }
   if (target.dataset.shareReceipt) {
