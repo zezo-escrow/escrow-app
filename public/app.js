@@ -2670,12 +2670,26 @@ async function enableNotifications() {
 
 async function registerDevice() {
   // جوه التطبيق بس: بنسلّم الجهاز توكن طويل عشان فحص الخلفية يشتغل من غير كوكيز.
+  // وبعد التسجيل بنعيد تنبيه الفحص كل دقيقة طول ما التطبيق مفتوح، عشان الإشعار يوصل بسرعة
+  // بدل ما يستنى دورة الخلفية الطويلة.
   try {
     if (!window.SroNotif || typeof window.SroNotif.register !== 'function') return;
     if (state.deviceRegistered || !state.me) return;
     state.deviceRegistered = true;
     const { token } = await api('/api/app/device', { method: 'POST' });
-    if (token) window.SroNotif.register(token);
+    if (!token) return;
+    state.deviceToken = token;
+    window.SroNotif.register(token);
+    const kick = () => {
+      try {
+        if (!document.hidden) window.SroNotif.register(token);
+      } catch (error) {}
+    };
+    if (state.armTimer) clearInterval(state.armTimer);
+    state.armTimer = setInterval(kick, 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) kick();
+    });
   } catch (error) {
     state.deviceRegistered = false;
   }
