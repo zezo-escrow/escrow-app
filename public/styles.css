@@ -895,3 +895,6 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .honor-steps { margin-top: 10px; }
 .honor-steps summary { cursor: pointer; font-size: 14px; color: var(--ink-2); padding: 6px 0; }
 .honor-steps .steps { margin-top: 8px; }
+/* صفوف الإشعارات: كل صف بيتفتح */
+.notice-row { width: 100%; text-align: inherit; font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.notice-row .row-icon { color: var(--red); }
