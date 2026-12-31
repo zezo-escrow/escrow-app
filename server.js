@@ -1175,11 +1175,11 @@ async function handleApi(req, res, pathname) {
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     if (row.middle_id === user.id && !row.middle_seen) await prep('UPDATE orders SET middle_seen = 1 WHERE id = ?').run(row.id);
     const rates = await prep('SELECT rater_id, ratee_id, stars, comment, created_at FROM ratings WHERE order_id = ?').all(row.id);
-    const dispute = await prep("SELECT id, reason, details, status, created_at FROM disputes WHERE order_id = ? AND status = 'open' ORDER BY id DESC").get(row.id);
+    const dispute = await prep("SELECT id, reason, details, status, previous_status, created_at FROM disputes WHERE order_id = ? AND status = 'open' ORDER BY id DESC").get(row.id);
     return json(res, 200, {
       order: orderView(row, user),
       ratings: rates.map((r) => ({ raterId: r.rater_id, rateeId: r.ratee_id, stars: Number(r.stars), comment: r.comment || '', createdAt: r.created_at })),
-      dispute: dispute ? { id: dispute.id, reason: dispute.reason, details: dispute.details || '', createdAt: dispute.created_at } : null,
+      dispute: dispute ? { id: dispute.id, reason: dispute.reason, details: dispute.details || '', previousStatus: dispute.previous_status, createdAt: dispute.created_at } : null,
     });
   }
 
