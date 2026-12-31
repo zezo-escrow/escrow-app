@@ -180,7 +180,12 @@ async function api(path, { method = 'GET', body } = {}) {
     credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'حصل خطأ، جرب تاني.');
+  if (!res.ok) {
+    const err = new Error(data.error || 'حصل خطأ، جرب تاني.');
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -816,6 +821,55 @@ function adminServersView() {
   `;
 }
 
+function needsAgreement() {
+  return !!(state.me && (!state.me.agreedAt || state.needAgreement));
+}
+
+async function acceptAgreement() {
+  try {
+    const { agreedAt } = await api('/api/agree', { method: 'POST' });
+    if (state.me) state.me.agreedAt = agreedAt || new Date().toISOString();
+    state.needAgreement = false;
+    toast('تم تسجيل موافقتك على الاتفاقية.');
+    return true;
+  } catch (error) {
+    toast(error.message || 'حصل خطأ، جرب تاني.');
+    return false;
+  }
+}
+
+async function submitOrder(last) {
+  await api('/api/orders', { method: 'POST', body: { offerId: last.offerId, amount: last.amount, method: last.method, fromWallet: !!last.fromWallet } });
+  await loadAll();
+  await loadRequests();
+  toast('الطلب اتبعت لصاحب الإعلان، ومستني موافقته.');
+  go('myorders');
+}
+
+async function decideRequest(id, accept) {
+  try {
+    const res = await api(`/api/requests/${id}/${accept ? 'accept' : 'reject'}`, { method: 'POST', body: {} });
+    await loadRequests();
+    await loadAll();
+    toast(accept ? 'تمت الموافقة، والوسيط بدأ الأوردر.' : 'تم رفض الطلب.');
+    if (accept && res.order) {
+      state.order = res.order;
+      state.messages = [];
+      go('order');
+      await refreshMessages();
+      return;
+    }
+  } catch (error) {
+    if (error.data && error.data.needAgreement) {
+      state.needAgreement = true;
+      render();
+      return;
+    }
+    toast(error.message || 'حصل خطأ، جرب تاني.');
+  }
+  render();
+}
+
 function agreementView() {
   const fee = state.feePct || 5;
   return `${header()}${chips()}
@@ -1406,8 +1460,15 @@ function offerView() {
         </div>
         <div class="fee-calc" id="orderTotal"></div>
         ${walletPayBlock(offer)}
+        ${needsAgreement() ? `<div class="note agree-need">
+          <span>قبل ما تطلب أوردر لازم توافق على اتفاقية الاستخدام. الموافقة بتتسجل على حسابك مرة واحدة وبعدها كل حاجة تفتح.</span>
+          <div class="actions">
+            <button class="btn ghost" type="button" data-go="agreement">اقرا الاتفاقية</button>
+            <button class="btn primary" data-agree-then="order">أوافق على الاتفاقية وأكمل الطلب</button>
+          </div>
+        </div>` : ''}
         <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>اطلب أوردر</button>
-        <p class="info-note">الطلب بيروح لصاحب الإعلان يوافق أو يرفض. مفيش شات ولا وسيلة تواصل غير بعد الموافقة.</p></div>`}
+        <p class="info-note">بضغطك على «اطلب أوردر» انت موافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>. الطلب بيروح لصاحب الإعلان يوافق أو يرفض. مفيش شات ولا وسيلة تواصل غير بعد الموافقة.</p></div>`}
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
 }
 
@@ -1498,8 +1559,11 @@ function requestsBlock() {
           <span class="row-body">
             <span class="row-title"><bdi>${esc(r.requester.name)}</bdi> عايز ${silk(r.amount)} على <bdi>${esc(r.server)}</bdi></span>
             <span class="row-sub">${moneyIn(r.price, r.currency)} · ${(r.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</span>
+            <span class="row-sub">بالموافقة انت موافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>.</span>
             <span class="req-actions">
-              <button class="btn primary small" data-request-accept="${r.id}">موافق</button>
+              ${needsAgreement()
+                ? `<button class="btn primary small" data-agree-then="request" data-agree-id="${r.id}">أوافق على الاتفاقية وأقبل</button>`
+                : `<button class="btn primary small" data-request-accept="${r.id}">موافق</button>`}
               <button class="btn ghost small" data-request-reject="${r.id}">رفض</button>
             </span>
           </span>
@@ -2308,6 +2372,8 @@ function attachQty() {
   const total = document.getElementById('orderTotal');
   const offer = state.selectedOffer;
   if (!box || !total || !offer) return;
+  const last = state.lastOrder;
+  if (last && last.offerId === offer.id && last.amount && box.querySelector(`option[value="${last.amount}"]`)) box.value = String(last.amount);
   const cur = orderCur(offer);
   const unit = unitFor(offer, cur);
   const feePct = Number(state.feePct) || 5;
@@ -2837,22 +2903,7 @@ app.addEventListener('click', async (event) => {
     const id = target.dataset.requestAccept || target.dataset.requestReject;
     const accept = !!target.dataset.requestAccept;
     target.disabled = true;
-    try {
-      const res = await api(`/api/requests/${id}/${accept ? 'accept' : 'reject'}`, { method: 'POST', body: {} });
-      await loadRequests();
-      await loadAll();
-      toast(accept ? 'تمت الموافقة، والوسيط بدأ الأوردر.' : 'تم رفض الطلب.');
-      if (accept && res.order) {
-        state.order = res.order;
-        state.messages = [];
-        go('order');
-        await refreshMessages();
-        return;
-      }
-    } catch (error) {
-      toast(error.message || 'حصل خطأ، جرب تاني.');
-    }
-    render();
+    await decideRequest(Number(id), accept);
     return;
   }
   if (target.dataset.orderMethod) {
@@ -3278,17 +3329,42 @@ app.addEventListener('click', async (event) => {
       toast('اكتب كمية صحيحة.');
       return;
     }
+    state.lastOrder = { offerId, amount, method: orderMethod(state.selectedOffer || {}), fromWallet: !!state.payFromWallet };
     target.disabled = true;
     try {
-      await api('/api/orders', { method: 'POST', body: { offerId, amount, method: orderMethod(state.selectedOffer || {}), fromWallet: !!state.payFromWallet } });
-      await loadAll();
-      await loadRequests();
-      toast('الطلب اتبعت لصاحب الإعلان، ومستني موافقته.');
-      go('myorders');
+      await submitOrder(state.lastOrder);
+    } catch (error) {
+      if (error.data && error.data.needAgreement) {
+        state.needAgreement = true;
+        state.error = '';
+      } else {
+        state.error = error.message;
+      }
+      render();
+    }
+    return;
+  }
+  if (target.dataset.agreeThen === 'order') {
+    const offer = state.selectedOffer;
+    if (!offer) return render();
+    const qtyBox = document.getElementById('orderQty');
+    const amount = qtyBox ? Number(qtyBox.value) : undefined;
+    const last = state.lastOrder && state.lastOrder.offerId === offer.id
+      ? state.lastOrder
+      : { offerId: offer.id, amount, method: orderMethod(offer), fromWallet: !!state.payFromWallet };
+    if (!(await acceptAgreement())) return render();
+    try {
+      await submitOrder(last);
     } catch (error) {
       state.error = error.message;
       render();
     }
+    return;
+  }
+  if (target.dataset.agreeThen === 'request') {
+    const id = Number(target.dataset.agreeId);
+    if (!(await acceptAgreement())) return render();
+    await decideRequest(id, true);
     return;
   }
   if (target.dataset.soon) {
