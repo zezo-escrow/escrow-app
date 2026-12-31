@@ -2057,6 +2057,17 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  if (pathname === '/api/orders/by-code' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const wanted = String(new URL(req.url, 'http://x').searchParams.get('code') || '').trim().toUpperCase();
+    if (!/^ZM-[A-Z0-9]{4}$/.test(wanted)) return json(res, 400, { error: 'اكتب كود الأوردر زي ZM-AB12.' });
+    const row = await prep(`${orderSelect} WHERE o.code = ?`).get(wanted);
+    if (!row) return json(res, 404, { error: 'مفيش أوردر بالكود ده.' });
+    const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id) || user.role === 'middle';
+    if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
+    return json(res, 200, { order: orderView(row, user) });
+  }
+
   if (pathname === '/api/track' && method === 'GET') {
     const code = String(new URL(req.url, 'http://x').searchParams.get('code') || '').trim().toUpperCase();
     if (!/^ZM-[A-Z0-9]{4}$/.test(code)) return json(res, 400, { error: 'اكتب كود الأوردر زي ZM-AB12.' });
