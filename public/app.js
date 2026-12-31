@@ -425,6 +425,22 @@ function amountToQty(item, amount, unit) {
   return String(Math.round(amount / 1000));
 }
 
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+function normalizePhone(raw) {
+  let d = String(raw == null ? '' : raw)
+    .replace(/[٠-٩]/g, (c) => String(AR_DIGITS.indexOf(c)))
+    .replace(/[\s\-()]/g, '');
+  if (d.startsWith('+20')) d = '0' + d.slice(3);
+  else if (d.startsWith('0020')) d = '0' + d.slice(4);
+  else if (d.startsWith('20') && d.length === 12) d = '0' + d.slice(2);
+  return d;
+}
+function isEgMobile(d) { return /^01[0125]\d{8}$/.test(d); }
+function contactLooksNumeric(v) {
+  const t = String(v == null ? '' : v).trim();
+  return !!t && /^[+\d\s\-()٠-٩]+$/.test(t);
+}
+
 function orderQtyValue(item, available) {
   const amount = Number(state.orderQty || 0);
   if (!amount || amount > available) return '';
@@ -1355,15 +1371,16 @@ function newOfferView() {
       </div>
       <div class="field pay-handle" id="vodafoneField" ${(state.payments || []).includes('vodafone') ? '' : 'hidden'}>
         <label for="vodafone">رقم فودافون كاش</label>
-        <input id="vodafone" name="vodafone" inputmode="tel" placeholder="01xxxxxxxxx" value="${esc(state.vodafone || '')}" />
-        <p class="info-note">الرقم ده بيشوفه المسؤول بس، عشان يحوّل عليه الفلوس.</p>
+        <input id="vodafone" name="vodafone" inputmode="tel" maxlength="11" placeholder="01012345678" value="${esc(state.vodafone || '')}" />
+        <p class="info-note">11 رقم يبدأ بـ01. الرقم ده بيشوفه المسؤول بس، عشان يحوّل عليه الفلوس.</p>
       </div>
       <div class="field pay-handle" id="binanceField" ${(state.payments || []).includes('binance') ? '' : 'hidden'}>
         <label for="binance">معرف بينانس (Binance ID)</label>
         <input id="binance" name="binance" placeholder="Binance ID" value="${esc(state.binance || '')}" />
         <p class="info-note">المعرف ده بيشوفه المسؤول بس.</p>
       </div>
-      <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" placeholder="ديسكورد أو واتساب" value="${esc(edit ? edit.contact || '' : '')}" required /></div>
+      <div class="field"><label for="contact">وسيلة التواصل</label><input id="contact" name="contact" inputmode="text" placeholder="ديسكورد أو رقم واتساب" value="${esc(edit ? edit.contact || '' : '')}" required />
+        <p class="info-note">لو رقم واتساب اكتبه 11 رقم يبدأ بـ01، ولو ديسكورد اكتب اليوزر.</p></div>
       <div class="field"><label for="note">ملاحظة (اختياري)</label><textarea id="note" name="note" rows="2">${esc(edit ? edit.note || '' : '')}</textarea></div>
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
       <p class="error" id="limitNote" hidden>عندك إعلان من النوع ده على السيرفر ده بالفعل. مسموح بإعلان واحد بيع وواحد شراء في كل سيرفر.</p>
@@ -3796,12 +3813,17 @@ app.addEventListener('submit', async (event) => {
       }
     }
     const pays = state.payments || [];
-    const vf = (document.getElementById('vodafone')?.value || '').trim();
+    const vf = normalizePhone(document.getElementById('vodafone')?.value || '');
     const bn = (document.getElementById('binance')?.value || '').trim();
     state.vodafone = vf;
     state.binance = bn;
     if (pays.includes('vodafone') && !vf) return toast('اكتب رقم فودافون كاش اللي هيستلم عليه.');
+    if (pays.includes('vodafone') && !isEgMobile(vf)) return toast('رقم فودافون كاش لازم يكون 11 رقم ويبدأ بـ01 (مثال: 01012345678).');
     if (pays.includes('binance') && !bn) return toast('اكتب معرف بينانس اللي هيستلم عليه.');
+    const contactVal = form.contact.value.trim();
+    if (contactLooksNumeric(contactVal) && !isEgMobile(normalizePhone(contactVal))) {
+      return toast('رقم التواصل ناقص: لازم 11 رقم يبدأ بـ01، أو اكتب يوزر ديسكورد.');
+    }
     const priceEgp = Number(document.getElementById('price')?.value || 0);
     const priceUsd = Number(document.getElementById('priceUsd')?.value || 0);
     if (pays.includes('vodafone') && (!Number.isFinite(priceEgp) || priceEgp <= 0)) return toast(`اكتب سعر الـ${perLabel(item)} بالجنيه.`);
@@ -3813,7 +3835,7 @@ app.addEventListener('submit', async (event) => {
       amount: amountValue,
       unitPrice: pays.includes('vodafone') ? priceEgp : 0,
       unitPriceUsd: pays.includes('binance') ? priceUsd : 0,
-      contact: form.contact.value.trim(),
+      contact: contactLooksNumeric(form.contact.value) ? normalizePhone(form.contact.value) : form.contact.value.trim(),
       note: form.note.value.trim(),
       photo: state.photo,
       payments: pays,
