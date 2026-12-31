@@ -1000,6 +1000,13 @@ function settingsView() {
       <div class="fact-line"><span>الحالة</span><b>${state.me.emailAlerts === false ? 'مقفولة' : 'شغالة'}</b></div>
       <div class="actions"><button class="btn ${state.me.emailAlerts === false ? 'primary' : ''}" data-toggle-email-alerts="1">${state.me.emailAlerts === false ? 'شغّل تنبيهات الإيميل' : 'اقفل تنبيهات الإيميل'}</button></div>
     </section>` : ''}
+    ${middle ? `<section class="info-card">
+      <h3 class="info-title">أرقام المحفظة</h3>
+      <p class="info-note">الأرقام دي اللي المستخدم بيحوّل عليها في طلب الإيداع.</p>
+      <div class="field"><label for="walletVodafone">فودافون كاش (جنيه)</label><input id="walletVodafone" dir="ltr" value="${esc(state.wallet?.destinations?.vodafone || '')}" /></div>
+      <div class="field"><label for="walletBinance">Binance (دولار)</label><input id="walletBinance" dir="ltr" value="${esc(state.wallet?.destinations?.binance || '')}" /></div>
+      <div class="actions"><button class="btn primary" data-save-wallet-numbers="1">احفظ الأرقام</button></div>
+    </section>` : ''}
     <section class="info-card">
       <h3 class="info-title">عمولة الوسيط</h3>
       ${middle
@@ -1359,9 +1366,27 @@ function offerView() {
           <select id="orderQty">${Array.from({ length: Math.floor(available / 1000) }, (_, i) => i + 1).map((k) => `<option value="${k * 1000}">${k.toLocaleString('en-US')}k · ${moneyIn(k * unitFor(offer, orderCur(offer)), orderCur(offer))}</option>`).join('')}</select>
         </div>
         <div class="fee-calc" id="orderTotal"></div>
+        ${walletPayBlock(offer)}
         <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>اطلب أوردر</button>
         <p class="info-note">الطلب بيروح لصاحب الإعلان يوافق أو يرفض. مفيش شات ولا وسيلة تواصل غير بعد الموافقة.</p></div>`}
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
+}
+
+function walletPayBlock(offer) {
+  if (!state.me) return '';
+  const cur = orderCur(offer);
+  const have = Number((state.wallet?.balances || {})[cur] || 0);
+  const on = !!state.payFromWallet;
+  return `<div class="field">
+    <label>هتدفع منين؟</label>
+    <div class="pay-pick">
+      <button type="button" class="pay-opt ${on ? '' : 'on'}" data-wallet-pay="0">بره المحفظة</button>
+      <button type="button" class="pay-opt ${on ? 'on' : ''}" data-wallet-pay="1">من المحفظة · <bdi>${moneyIn(have, cur)}</bdi></button>
+    </div>
+    <p class="info-note">${on
+      ? 'المبلغ بيتحجز من رصيدك أول ما المسؤول يأكد إنه استلم الفلوس، ويتسلم للبايع ناقص العمولة لما الأوردر يخلص.'
+      : 'هتحوّل على فودافون كاش أو Binance زي ما هو، والمسؤول يأكد التحويل.'}</p>
+  </div>`;
 }
 
 function ordersList(items) {
@@ -2297,6 +2322,8 @@ function go(view) {
   if (view === 'favorites') loadFavorites().then(render).catch(() => render());
   if (view === 'adminsuggestions') loadAdminSuggestions().then(render).catch(() => render());
   if (view === 'wallet') loadWallet().then(render).catch(() => render());
+  if (view === 'offer') loadWallet().then(render).catch(() => render());
+  if (view === 'settings') loadWallet().then(render).catch(() => render());
   if (view === 'adminwallet') loadAdminWallet().then(render).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
@@ -2418,6 +2445,25 @@ app.addEventListener('click', async (event) => {
       toast('تم تسجيل موافقتك على الاتفاقية.');
       render();
     } catch (error) { toast(error.message); }
+    return;
+  }
+  if (target.dataset.saveWalletNumbers) {
+    try {
+      await api('/api/settings', { method: 'POST', body: {
+        feePct: Number(state.feePct) || 5,
+        walletVodafone: (document.getElementById('walletVodafone')?.value || '').trim(),
+        walletBinance: (document.getElementById('walletBinance')?.value || '').trim(),
+      } });
+      state.wallet = { ...(state.wallet || {}), destinations: { vodafone: (document.getElementById('walletVodafone')?.value || '').trim(), binance: (document.getElementById('walletBinance')?.value || '').trim() } };
+      toast('أرقام المحفظة اتحفظت.');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نحفظ الأرقام.');
+    }
+    return;
+  }
+  if (target.dataset.walletPay) {
+    state.payFromWallet = target.dataset.walletPay === '1';
+    render();
     return;
   }
   if (target.dataset.walletForm) {
@@ -2859,6 +2905,7 @@ app.addEventListener('click', async (event) => {
     const found = state.offers.find((o) => o.id === id);
     if (found) {
       state.selectedOffer = found;
+      state.payFromWallet = false;
       return go('offer');
     }
   }
@@ -2872,7 +2919,7 @@ app.addEventListener('click', async (event) => {
     }
     target.disabled = true;
     try {
-      await api('/api/orders', { method: 'POST', body: { offerId, amount, method: orderMethod(state.selectedOffer || {}) } });
+      await api('/api/orders', { method: 'POST', body: { offerId, amount, method: orderMethod(state.selectedOffer || {}), fromWallet: !!state.payFromWallet } });
       await loadAll();
       await loadRequests();
       toast('الطلب اتبعت لصاحب الإعلان، ومستني موافقته.');
