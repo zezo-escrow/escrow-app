@@ -2223,18 +2223,32 @@ async function markNoticesRead() {
   } catch {}
 }
 
+function noticeTarget(n) {
+  const ref = String((n && n.ref) || '');
+  if (ref.startsWith('order:')) {
+    const id = Number(ref.slice(6));
+    return id ? { type: 'order', id } : null;
+  }
+  if (ref.startsWith('request:')) {
+    const id = Number(ref.slice(8));
+    return id ? { type: 'request', id } : null;
+  }
+  return null;
+}
+
 function noticesView() {
   const list = state.notices || [];
   return `${header()}
     <h2>الإشعارات</h2>
     <p class="muted">كل اللي حصل على حسابك: طلبات، تغيير حالة أوردرات، تحذيرات، ونزاعات.</p>
-    ${list.length ? `<div class="rows">${list.map((n) => `<div class="row-item static-row">
-        <span class="row-icon">${n.kind === 'warn' ? '!' : '•'}</span>
+    ${list.length ? `<div class="rows">${list.map((n) => `<button class="row-item notice-row" data-notice-open="${n.id}">
+        <span class="row-icon">${n.kind === 'warn' ? '!' : (n.readAt ? '•' : '●')}</span>
         <span class="row-body">
           <span class="row-title">${esc(n.body)}</span>
           <span class="row-sub">${dayOf(n.createdAt)}${n.readAt ? '' : ' · جديد'}</span>
         </span>
-      </div>`).join('')}</div>` : '<p class="muted">مفيش إشعارات لسه. لما يحصل جديد على أوردراتك هيظهر هنا.</p>'}
+        <span class="row-chevron">‹</span>
+      </button>`).join('')}</div>` : '<p class="muted">مفيش إشعارات لسه. لما يحصل جديد على أوردراتك هيظهر هنا.</p>'}
   `;
 }
 
@@ -3312,6 +3326,37 @@ app.addEventListener('click', async (event) => {
     state.server = target.dataset.filterServerJump;
     state.kind = 'all';
     return go('offers');
+  }
+  if (target.dataset.noticeOpen) {
+    const id = Number(target.dataset.noticeOpen);
+    const notice = (state.notices || []).find((x) => x.id === id);
+    const wasNew = !!(notice && !notice.readAt);
+    if (wasNew) {
+      try { await api('/api/notices/read', { method: 'POST', body: { id } }); } catch (error) {}
+      state.notices = (state.notices || []).map((x) => (x.id === id ? { ...x, readAt: new Date().toISOString() } : x));
+      state.alerts = { ...(state.alerts || {}), notices: Math.max(0, Number(state.alerts?.notices || 0) - 1) };
+    }
+    const spot = noticeTarget(notice);
+    if (!spot) {
+      toast('الإشعار ده مفيش وراه صفحة.');
+      render();
+      return;
+    }
+    if (spot.type === 'order') {
+      try {
+        const { order } = await api('/api/orders/' + spot.id);
+        state.order = order;
+        state.messages = [];
+        go('order');
+        await refreshMessages();
+      } catch (error) {
+        toast(error.message || 'مش قادرين نفتح الأوردر ده.');
+        render();
+      }
+      return;
+    }
+    go('myorders');
+    return;
   }
   if (target.dataset.noticeRead) {
     const id = Number(target.dataset.noticeRead);
