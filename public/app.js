@@ -690,6 +690,7 @@ function adminUsersView() {
         ${flags ? `<div class="acct-flags">${flags}</div>` : ''}
         ${u.note ? `<p class="acct-note">ملاحظتك: ${esc(u.note)}</p>` : ''}
         ${warnForm}${noteForm}
+        <div class="acct-actions"><button class="btn small ghost" data-user-ledger="${u.id}">دفتر المحفظة</button></div>
         ${state.deleteFor === u.id ? `<form class="admin-inline danger-box" data-delete-form="${u.id}">
           <p class="danger-note">مسح الحساب نهائي: بياناته وإعلاناته بتتمسح، وباسوردده بيتبطل، والإيميل والرقم بيرجعوا فاضيين فينفع يتعمل حساب جديد بيهم. اكتب اسم الحساب (${esc(u.name)}) عشان نأكد.</p>
           <input name="confirm" placeholder="اكتب اسم الحساب هنا" autocomplete="off" required />
@@ -1783,7 +1784,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger'];
 
 
 /* ===================== المحفظة ===================== */
@@ -1874,6 +1875,38 @@ function walletView() {
           <span class="row-sub" dir="ltr">الرصيد ${moneyIn(e.balanceAfter, e.currency)}</span>
         </span>
       </div>`).join('')}</div>` : '<p class="muted">لسه مفيش حركات. ابدأ بطلب إيداع.</p>'}
+  `;
+}
+
+async function loadUserLedger() {
+  if (!state.ledgerUserId) return;
+  try {
+    state.userLedger = await api('/api/admin/wallet/users/' + state.ledgerUserId);
+  } catch (error) {
+    state.walletError = error.message || 'مش قادرين نقرا الدفتر.';
+  }
+}
+
+function userLedgerView() {
+  const data = state.userLedger;
+  if (!data) return `${header()}<p class="muted">جاري التحميل…</p>`;
+  const entries = data.entries || [];
+  return `${header()}
+    <h2>دفتر ${esc(data.user?.name || '')}</h2>
+    <div class="tiles square">
+      <div class="tile"><span class="tile-sub">بالجنيه</span><b class="wallet-amount" dir="ltr">${moneyIn(data.balances?.EGP || 0, 'EGP')}</b></div>
+      <div class="tile"><span class="tile-sub">بالدولار</span><b class="wallet-amount" dir="ltr">${moneyIn(data.balances?.USD || 0, 'USD')}</b></div>
+    </div>
+    ${entries.length ? `<div class="rows">${entries.map((e) => `<div class="row-item static-row">
+        <span class="row-body">
+          <span class="row-title">${esc(e.kindLabel || e.kind)}${e.ref ? ` · <bdi>${esc(e.ref)}</bdi>` : ''}</span>
+          <span class="row-sub">${dayOf(e.createdAt)}${e.memo ? ` · ${esc(e.memo)}` : ''}</span>
+        </span>
+        <span class="ledger-side">
+          <b class="${e.amount < 0 ? 'warn-text' : 'ok-text'}" dir="ltr">${e.amount > 0 ? '+' : ''}${moneyIn(e.amount, e.currency)}</b>
+          <span class="row-sub" dir="ltr">${moneyIn(e.balanceAfter, e.currency)}</span>
+        </span>
+      </div>`).join('')}</div>` : '<p class="muted">مفيش حركات على الحساب ده.</p>'}
   `;
 }
 
@@ -1988,6 +2021,7 @@ function render() {
     order: orderView,
     wallet: walletView,
     adminwallet: adminWalletView,
+    adminledger: userLedgerView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
@@ -2325,6 +2359,7 @@ function go(view) {
   if (view === 'offer') loadWallet().then(render).catch(() => render());
   if (view === 'settings') loadWallet().then(render).catch(() => render());
   if (view === 'adminwallet') loadAdminWallet().then(render).catch(() => render());
+  if (view === 'adminledger') loadUserLedger().then(render).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
@@ -2465,6 +2500,11 @@ app.addEventListener('click', async (event) => {
     state.payFromWallet = target.dataset.walletPay === '1';
     render();
     return;
+  }
+  if (target.dataset.userLedger) {
+    state.ledgerUserId = Number(target.dataset.userLedger);
+    state.userLedger = null;
+    return go('adminledger');
   }
   if (target.dataset.walletForm) {
     state.walletForm = target.dataset.walletForm;
