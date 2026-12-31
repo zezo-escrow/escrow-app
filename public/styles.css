@@ -840,3 +840,9 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 /* المفضلة */
 .fav-item { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .fav-item .btn { align-self: flex-start; }
+
+/* متصل الآن */
+.presence { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.presence i { width: 7px; height: 7px; border-radius: 50%; background: #5b6470; display: inline-block; }
+.presence.on { color: #6fdc8c; }
+.presence.on i { background: #4ecb71; box-shadow: 0 0 0 3px rgba(78,203,113,.18); }
