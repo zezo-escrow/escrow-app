@@ -1922,6 +1922,30 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/track' && method === 'GET') {
+    const code = String(new URL(req.url, 'http://x').searchParams.get('code') || '').trim().toUpperCase();
+    if (!/^ZM-[A-Z0-9]{4}$/.test(code)) return json(res, 400, { error: 'اكتب كود الأوردر زي ZM-AB12.' });
+    const row = await prep(`${orderSelect} WHERE o.code = ?`).get(code);
+    if (!row) return json(res, 404, { error: 'مفيش أوردر بالكود ده. اتأكد منه تاني.' });
+    // بيانات عامة بس: مفيش أرقام دفع ولا تفاصيل تواصل
+    return json(res, 200, {
+      order: {
+        code: row.code,
+        status: row.status,
+        kind: row.kind,
+        server: row.server,
+        amount: row.amount,
+        price: Number(row.price),
+        currency: row.currency || 'EGP',
+        feePct: row.fee_pct,
+        createdAt: row.created_at,
+        seller: row.seller_name,
+        buyer: row.buyer_name,
+        middle: row.middle_name,
+      },
+    });
+  }
+
   if (pathname === '/api/notices' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const rows = await prep('SELECT id, kind, body, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(user.id);
