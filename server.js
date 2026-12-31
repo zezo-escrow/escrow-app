@@ -137,6 +137,13 @@ CREATE TABLE IF NOT EXISTS app_handoffs (
   created_at TEXT NOT NULL,
   used INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS favorites (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  offer_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(user_id, offer_id)
+);
 CREATE TABLE IF NOT EXISTS disputes (
   id SERIAL PRIMARY KEY,
   order_id INTEGER NOT NULL,
@@ -1438,6 +1445,40 @@ async function handleApi(req, res, pathname) {
     if (id) await prep('UPDATE notices SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL').run(now(), id, user.id);
     else await prep('UPDATE notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(now(), user.id);
     return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/favorites' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const rows = await prep(`
+      SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role, f.created_at AS saved_at
+      FROM favorites f
+      JOIN offers of ON of.id = f.offer_id
+      JOIN users u ON u.id = of.user_id
+      WHERE f.user_id = ?
+      ORDER BY f.id DESC LIMIT 100
+    `).all(user.id);
+    return json(res, 200, {
+      favorites: rows.map((row) => ({ ...offerView(row, user), savedAt: row.saved_at })),
+      ids: rows.map((row) => row.id),
+    });
+  }
+
+  if (pathname === '/api/favorites' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const offerId = Number(body.offerId || 0);
+    if (!offerId) return json(res, 400, { error: 'مش عارفين الإعلان.' });
+    const offer = await prep('SELECT id FROM offers WHERE id = ?').get(offerId);
+    if (!offer) return json(res, 404, { error: 'الإعلان ده مش موجود.' });
+    const existing = await prep('SELECT id FROM favorites WHERE user_id = ? AND offer_id = ?').get(user.id, offerId);
+    if (existing) {
+      await prep('DELETE FROM favorites WHERE id = ?').run(existing.id);
+      return json(res, 200, { ok: true, saved: false });
+    }
+    const total = Number((await prep('SELECT COUNT(*) AS n FROM favorites WHERE user_id = ?').get(user.id)).n);
+    if (total >= 50) return json(res, 400, { error: 'المفضلة وصلت 50 إعلان. شيل واحد عشان تضيف غيره.' });
+    await prep('INSERT INTO favorites(user_id, offer_id, created_at) VALUES(?,?,?)').run(user.id, offerId, now());
+    return json(res, 200, { ok: true, saved: true });
   }
 
   if (pathname === '/api/reports' && method === 'POST') {
