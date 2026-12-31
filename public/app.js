@@ -407,20 +407,28 @@ function unitOf(offer) {
   return Math.round((offer.price / offer.amount) * 1000);
 }
 
-function qtyOptions(offer, available) {
-  const item = itemOf(offer.item);
-  const cur = orderCur(offer);
-  const unit = unitFor(offer, cur);
-  const step = qtyStep(item);
-  const count = Math.floor(available / step);
-  const shown = Math.min(count, item === 'gold' ? 200 : count);
-  const out = [];
-  for (let i = 1; i <= shown; i += 1) {
-    const q = i * step;
-    out.push(`<option value="${q}">${qtyText(item, q, false)} · ${moneyIn((q / 1000) * unit, cur)}</option>`);
-  }
-  if (shown < count) out.push(`<option value="${available}">${qtyText(item, available, false)} · ${moneyIn((available / 1000) * unit, cur)}</option>`);
-  return out.join('');
+function orderUnitOf(item) {
+  if (itemOf(item) !== 'gold') return 'k';
+  return state.orderUnit === 'm' ? 'm' : 'b';
+}
+
+function qtyToAmount(item, value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return NaN;
+  if (itemOf(item) === 'gold') return Math.round(n * (unit === 'm' ? 1 : 1000));
+  return Math.round(n * 1000);
+}
+
+function amountToQty(item, amount, unit) {
+  if (!amount) return '';
+  if (itemOf(item) === 'gold') return String(unit === 'm' ? amount : Math.round(amount / 10) / 100);
+  return String(Math.round(amount / 1000));
+}
+
+function orderQtyValue(item, available) {
+  const amount = Number(state.orderQty || 0);
+  if (!amount || amount > available) return '';
+  return amountToQty(item, amount, orderUnitOf(item));
 }
 
 function kOf(qty) {
@@ -1530,8 +1538,17 @@ function offerView() {
           </div>
         </div>` : ''}
         <div class="field">
-          <label for="orderQty">عايز كام؟ (المتاح ${qtyText(oItem, available)})</label>
-          <select id="orderQty">${qtyOptions(offer, available)}</select>
+          <label for="orderQty">عايز كام؟ <span class="muted">· المتاح ${qtyText(oItem, available)}</span></label>
+          <div class="qty-pair">
+            <input id="orderQty" inputmode="decimal" placeholder="${oItem === 'gold' ? '100' : '1'}" value="${orderQtyValue(oItem, available)}" />
+            <div class="seg small" id="orderUnitSeg">
+              ${oItem === 'gold'
+                ? `<button type="button" data-order-unit="m" class="${orderUnitOf(oItem) === 'm' ? 'on' : ''}">m</button><button type="button" data-order-unit="b" class="${orderUnitOf(oItem) === 'b' ? 'on' : ''}">b</button>`
+                : `<button type="button" data-order-unit="k" class="on">k</button>`}
+            </div>
+          </div>
+          <p class="info-note" id="orderQtyHint"></p>
+          <p class="error" id="orderQtyError" hidden>${oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون مضاعفات 1k ومش أكتر من المتاح.'}</p>
         </div>
         <div class="fee-calc" id="orderTotal"></div>
         ${walletPayBlock(offer)}
@@ -2466,24 +2483,37 @@ function attachQty() {
   const total = document.getElementById('orderTotal');
   const offer = state.selectedOffer;
   if (!box || !total || !offer) return;
-  const last = state.lastOrder;
-  if (last && last.offerId === offer.id && last.amount && box.querySelector(`option[value="${last.amount}"]`)) box.value = String(last.amount);
+  const item = itemOf(offer.item);
+  const available = availableOf(offer);
   const cur = orderCur(offer);
   const unit = unitFor(offer, cur);
   const feePct = Number(state.feePct) || 5;
-  const paint = () => {
-    const n = Number(box.value);
-    const value = Number.isFinite(n) && n > 0 ? Math.round((n / 1000) * unit * 100) / 100 : 0;
+  const step = qtyStep(item);
+  const hint = document.getElementById('orderQtyHint');
+  const err = document.getElementById('orderQtyError');
+  const check = () => {
+    const amount = qtyToAmount(item, box.value, orderUnitOf(item));
+    const empty = box.value === '';
+    const bad = !empty && (!Number.isFinite(amount) || amount < step || amount % step !== 0 || amount > available);
+    const ok = !empty && !bad;
+    box.classList.toggle('bad', bad);
+    if (err) err.hidden = !bad;
+    state.orderQty = ok ? amount : null;
+    if (hint) hint.textContent = ok ? `${qtyText(item, amount)} · ${moneyIn(Math.round((amount / 1000) * unit * 100) / 100, cur)}` : '';
+    const value = ok ? Math.round((amount / 1000) * unit * 100) / 100 : 0;
     const fee = Math.round((value * feePct) / 100);
     const net = Math.round((value - fee) * 100) / 100;
     total.innerHTML = `
-      <div class="fee-line"><span>سعر الـ1k</span><b>${moneyIn(unit, cur)}</b></div>
+      <div class="fee-line"><span>سعر الـ${perLabel(item)}</span><b>${moneyIn(unit, cur)}</b></div>
       <div class="fee-line"><span>هتدفع</span><b>${moneyIn(value, cur)}</b></div>
       <div class="fee-line"><span>عمولة الوسيط (${feePct}%)</span><b>${moneyIn(fee, cur)}</b></div>
       <div class="fee-line net"><span>البايع هيستلم</span><b>${moneyIn(net, cur)}</b></div>`;
+    return ok;
   };
-  box.addEventListener('change', paint);
-  paint();
+  box.addEventListener('input', () => { box.value = box.value.replace(/[^0-9.]/g, ''); check(); });
+  box.addEventListener('change', check);
+  window.__orderQtyOk = check;
+  check();
 }
 
 function attachAmountGuard() {
@@ -3105,6 +3135,20 @@ app.addEventListener('click', async (event) => {
     await decideRequest(Number(id), accept);
     return;
   }
+  if (target.dataset.orderUnit) {
+    const to = target.dataset.orderUnit;
+    if (to === state.orderUnit) return;
+    const box = document.getElementById('orderQty');
+    const n = box ? Number(box.value) : NaN;
+    if (box && Number.isFinite(n) && n > 0) {
+      if (to === 'm') box.value = String(Math.round(n * 1000));
+      else if (to === 'b') box.value = String(Math.round((n / 1000) * 1000) / 1000);
+    }
+    state.orderUnit = to;
+    document.querySelectorAll('#orderUnitSeg button').forEach((b) => b.classList.toggle('on', b.dataset.orderUnit === to));
+    if (window.__orderQtyOk) window.__orderQtyOk();
+    return;
+  }
   if (target.dataset.orderMethod) {
     state.orderMethod = target.dataset.orderMethod;
     return render();
@@ -3572,15 +3616,21 @@ app.addEventListener('click', async (event) => {
     if (found) {
       state.selectedOffer = found;
       state.payFromWallet = false;
+      state.orderQty = null;
+      state.orderUnit = itemOf(found.item) === 'gold' ? 'b' : 'k';
       return go('offer');
     }
   }
   if (target.dataset.openOrder) {
     const offerId = Number(target.dataset.openOrder);
     const qtyBox = document.getElementById('orderQty');
-    const amount = qtyBox ? Number(qtyBox.value) : undefined;
+    if (qtyBox && window.__orderQtyOk && !window.__orderQtyOk()) {
+      toast('الكمية لازم تكون مضاعفات الخطوة ومش أكتر من المتاح.');
+      return;
+    }
+    const amount = qtyBox ? Number(state.orderQty || 0) : undefined;
     if (qtyBox && (!Number.isFinite(amount) || amount <= 0)) {
-      toast('اكتب كمية صحيحة.');
+      toast('اكتب الكمية اللي عايزها.');
       return;
     }
     state.lastOrder = { offerId, amount, method: orderMethod(state.selectedOffer || {}), fromWallet: !!state.payFromWallet };
@@ -3602,7 +3652,7 @@ app.addEventListener('click', async (event) => {
     const offer = state.selectedOffer;
     if (!offer) return render();
     const qtyBox = document.getElementById('orderQty');
-    const amount = qtyBox ? Number(qtyBox.value) : undefined;
+    const amount = qtyBox ? Number(state.orderQty || 0) : undefined;
     const last = state.lastOrder && state.lastOrder.offerId === offer.id
       ? state.lastOrder
       : { offerId: offer.id, amount, method: orderMethod(offer), fromWallet: !!state.payFromWallet };
