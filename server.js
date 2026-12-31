@@ -1922,6 +1922,14 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/app/version' && method === 'GET') {
+    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
+    const code = Number(await getSetting('app_version_code', '2'));
+    const name = await getSetting('app_version_name', '1.1.0');
+    const notes = await getSetting('app_version_notes', 'تحديث التطبيق: أيقونة جديدة، ومتابعة التحديث من جوه التطبيق، وتحسينات في المحفظة والإشعارات.');
+    return json(res, 200, { versionCode: code, versionName: name, notes, apkUrl: `${base}/sromarket.apk`, size: Number(await getSetting('app_version_size', '0')) || null });
+  }
+
   if (pathname === '/api/market/stats' && method === 'GET') {
     const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS silk FROM orders WHERE status = 'done'");
     const egp = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND COALESCE(currency,'EGP') = 'EGP'");
