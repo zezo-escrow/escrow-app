@@ -794,6 +794,11 @@ async function handleApi(req, res, pathname) {
   const user = await currentUser(req);
   const method = req.method;
 
+  // المحفظة اتشالت من التطبيق: مفيش فلوس بتتحفظ جوه التطبيق خلاص.
+  if (pathname === '/api/wallet' || pathname.startsWith('/api/wallet/') || pathname.startsWith('/api/admin/wallet')) {
+    return json(res, 410, { error: 'المحفظة اتشالت من التطبيق. الدفع بقى بره التطبيق بس.', walletRemoved: true });
+  }
+
   if (pathname === '/api/me' && method === 'GET') {
     const notices = user
       ? await prep('SELECT id, kind, body, ref, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
@@ -1454,11 +1459,7 @@ async function handleApi(req, res, pathname) {
     if (!user.agreedAt) return json(res, 400, { error: 'لازم توافق على اتفاقية الاستخدام الأول.', needAgreement: true });
     const duplicate = await prep("SELECT id FROM order_requests WHERE offer_id = ? AND requester_id = ? AND status = 'pending'").get(offer.id, user.id);
     if (duplicate) return json(res, 400, { error: 'عندك طلب مستني موافقة صاحب الإعلان بالفعل.' });
-    const fromWallet = body.fromWallet === true || body.fromWallet === 'true' ? 1 : 0;
-    if (fromWallet) {
-      const bal = await walletBalance(user.id, currency);
-      if (bal < dealPrice) return json(res, 400, { error: `رصيدك في المحفظة ${bal} ${currency === 'USD' ? '$' : 'ج.م'} ومش كافي للأوردر (${dealPrice}). زوّد رصيدك أو اختار الدفع بره المحفظة.`, walletShort: true, balance: bal });
-    }
+    const fromWallet = 0;
     const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency, from_wallet, item) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
       .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency, fromWallet, oItem);
     const reqBody = `طلب جديد على إعلانك: ${user.name} عايز ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. افتح «أوردراتي» توافق أو ترفض.`;
@@ -1723,8 +1724,6 @@ async function handleApi(req, res, pathname) {
     const fee = Number(body.feePct);
     if (!Number.isFinite(fee) || fee < 1 || fee > 50) return json(res, 400, { error: 'العمولة لازم تكون من 1 لـ50.' });
     await setSetting('fee_pct', fee);
-    if (body.walletVodafone != null) await setSetting('wallet_vodafone', String(body.walletVodafone).trim().slice(0, 40));
-    if (body.walletBinance != null) await setSetting('wallet_binance', String(body.walletBinance).trim().slice(0, 80));
     const rate = body.usdEgp == null ? null : Number(body.usdEgp);
     if (rate != null) {
       if (!Number.isFinite(rate) || rate < 1 || rate > 1000) return json(res, 400, { error: 'سعر الدولار لازم يكون بين 1 و1000 جنيه.' });
@@ -1733,8 +1732,6 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, {
       feePct: fee,
       usdEgp: Number(await getSetting('usd_egp', '50')),
-      walletVodafone: await getSetting('wallet_vodafone', ''),
-      walletBinance: await getSetting('wallet_binance', ''),
     });
   }
 
@@ -2011,7 +2008,7 @@ async function handleApi(req, res, pathname) {
     const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
     const code = Number(await getSetting('app_version_code', '2'));
     const name = await getSetting('app_version_name', '1.1.0');
-    const notes = await getSetting('app_version_notes', 'تحديث التطبيق: أيقونة جديدة، ومتابعة التحديث من جوه التطبيق، وتحسينات في المحفظة والإشعارات.');
+    const notes = await getSetting('app_version_notes', 'تحديث التطبيق: أيقونة جديدة، ومتابعة التحديث من جوه التطبيق، وتحسينات في الإشعارات.');
     return json(res, 200, { versionCode: code, versionName: name, notes, apkUrl: `${base}/sromarket.apk`, size: Number(await getSetting('app_version_size', '0')) || null });
   }
 
@@ -2025,19 +2022,21 @@ async function handleApi(req, res, pathname) {
     const people = await one('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL');
     const servers = await one('SELECT COUNT(DISTINCT server) AS n FROM offers WHERE COALESCE(paused,0) = 0');
     const ratings = await one('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings');
-    const comm = await one("SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries WHERE kind = 'commission' AND currency = 'EGP'");
+    const commEGP = await one("SELECT COALESCE(SUM(price * fee_pct / 100.0),0) AS v FROM orders WHERE status = 'done' AND COALESCE(currency,'EGP') = 'EGP'");
+    const commUSD = await one("SELECT COALESCE(SUM(price * fee_pct / 100.0),0) AS v FROM orders WHERE status = 'done' AND currency = 'USD'");
     return json(res, 200, {
       orders: Number(done.n || 0),
       silkTraded: Number(done.silk || 0),
       goldTraded: Number(done.gold || 0),
       volumeEGP: Number(egp.v || 0),
       volumeUSD: Number(usd.v || 0),
+      commissionEGP: Math.round(Number(commEGP.v || 0) * 100) / 100,
+      commissionUSD: Math.round(Number(commUSD.v || 0) * 100) / 100,
       liveAds: Number(ads.n || 0),
       accounts: Number(people.n || 0),
       servers: Number(servers.n || 0),
       ratings: Number(ratings.n || 0),
       ratingAvg: ratings.avg == null ? null : Math.round(Number(ratings.avg) * 10) / 10,
-      commissionEGP: Number(comm.v || 0),
     });
   }
 
@@ -2377,11 +2376,6 @@ async function handleApi(req, res, pathname) {
     if (user.role === 'middle') return json(res, 400, { error: 'حساب المسؤول مش بيتمسح من هنا.' });
     const open = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE (seller_id = ? OR buyer_id = ? OR middle_id = ?) AND status NOT IN ('done','canceled')").get(user.id, user.id, user.id)).n);
     if (open > 0) return json(res, 400, { error: `عندك ${open} أوردر لسه مفتوح. اقفله أو الغيه الأول وبعدين احذف حسابك.` });
-    const balEGP = await walletBalance(user.id, 'EGP');
-    const balUSD = await walletBalance(user.id, 'USD');
-    if (balEGP > 0 || balUSD > 0) {
-      return json(res, 400, { error: 'لسه في رصيد في محفظتك. اطلب سحبه الأول وبعدين احذف حسابك.', hasBalance: true });
-    }
     const history = Number((await prep('SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? OR buyer_id = ?').get(user.id, user.id)).n);
     const target = await prep('SELECT email FROM users WHERE id = ?').get(user.id);
     await prep('DELETE FROM sessions WHERE user_id = ?').run(user.id);
@@ -2608,15 +2602,15 @@ function siteBase(req) {
 const PRIVACY_BODY = `<h1>الخصوصية في Sro Market</h1>
 <h1>Sro Market تطبيق وساطة بين لاعبي سيرفرات سلك رود: البايع والمشتري بيتفقوا، والوسيط بيحفظ السلك والفلوس لحد ما الطرفين يخلصوا. الصفحة دي بتقول بالظبط إيه البيانات اللي بنحفظها وإيه اللي بيظهر لمين.</h1>
 <h2>إيه اللي بنحفظه</h2>
-<ul><li>الاسم اللي بتسجل بيه، والإيميل، ورقم الموبايل لو كتبته.</li><li>صورة الحساب لو رفعتها.</li><li>الإعلانات: السيرفر، الكمية، السعر، ورقم الاستلام اللي بتكتبه للدفع.</li><li>الأوردرات: الأطراف، الكمية، السعر، حالة الأوردر، والرسايل اللي بتتبعت جوه الأوردر.</li><li>المحفظة: كل حركة فلوس، مبلغها، سببها، والرصيد بعدها. الدفتر ده ملحق فقط ومفيش حد يقدر يعدّل فيه.</li><li>التقييمات اللي بتديها بعد ما الأوردر يخلص.</li></ul>
+<ul><li>الاسم اللي بتسجل بيه، والإيميل، ورقم الموبايل لو كتبته.</li><li>صورة الحساب لو رفعتها.</li><li>الإعلانات: السيرفر، الكمية، السعر، ورقم الاستلام اللي بتكتبه للدفع.</li><li>الأوردرات: الأطراف، الكمية، السعر، حالة الأوردر، والرسايل اللي بتتبعت جوه الأوردر.</li><li>التقييمات اللي بتديها بعد ما الأوردر يخلص.</li></ul>
 <h2>مين بيشوف إيه</h2>
-<ul><li>السوق والإعلانات: الكل بيشوف السيرفر والكمية والسعر والاسم وصورة الإعلان. رقم الاستلام وبيانات التواصل بتظهر للوسيط المسؤول ولصاحب الإعلان بس.</li><li>الأوردر: أطرافه التلاتة بس (البايع والمشتري والوسيط) بيشوفوا تفاصيله وشاته.</li><li>المحفظة: رصيدك وحركاتك بتظهر ليك وللمسؤول المسؤول عن المحفظة بس.</li><li>بيانات الدخول (الباسورد) بتتخزن مشفرة، ومحدش يقدر يقراها.</li></ul>
+<ul><li>السوق والإعلانات: الكل بيشوف السيرفر والكمية والسعر والاسم وصورة الإعلان. رقم الاستلام وبيانات التواصل بتظهر للوسيط المسؤول ولصاحب الإعلان بس.</li><li>الأوردر: أطرافه التلاتة بس (البايع والمشتري والوسيط) بيشوفوا تفاصيله وشاته.</li><li>بيانات الدخول (الباسورد) بتتخزن مشفرة، ومحدش يقدر يقراها.</li></ul>
 <h2>مينفعش نعمل إيه</h2>
 <ul><li>مفيش بيع لبياناتك ولا مشاركتها مع أي طرف تالت لأغراض تسويق.</li><li>مفيش تتبع لموقعك ولا قراءة لجهات الاتصال.</li></ul>
 <h2>حذف حسابك</h2>
 <ul><li>تقدر تحذف حسابك من جوه التطبيق من الإعدادات، أو تطلب من المسؤول من صفحة المساعدة. الحذف بيشيل حسابك وإعلاناتك، وبيمنع الدخول عليه تاني، وبيتصفّى اللي ليه علاقة بيه في الأوردرات المفتوحة مع المسؤول الأول.</li></ul>
 <h2>مدة الحفظ</h2>
-<ul><li>بيانات الأوردرات والمحفظة بتتحفظ بعد إغلاق الحساب للأرشيف المحاسبي، من غير ما تظهر لأي مستخدم.</li></ul>
+<ul><li>بيانات الأوردرات بتتحفظ بعد إغلاق الحساب للأرشيف المحاسبي، من غير ما تظهر لأي مستخدم.</li></ul>
 <h2>التواصل</h2>
 <ul><li>أي سؤال عن بياناتك: من صفحة المساعدة والدعم جوه التطبيق.</li></ul>`;
 
