@@ -137,6 +137,17 @@ CREATE TABLE IF NOT EXISTS app_handoffs (
   created_at TEXT NOT NULL,
   used INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS suggestions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  page TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  outcome TEXT,
+  handled_by INTEGER,
+  handled_at TEXT,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS favorites (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -1456,6 +1467,47 @@ async function handleApi(req, res, pathname) {
     const id = Number(body.id || 0);
     if (id) await prep('UPDATE notices SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL').run(now(), id, user.id);
     else await prep('UPDATE notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(now(), user.id);
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/suggestions' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const text = String(body.body || '').trim().slice(0, 600);
+    const page = String(body.page || '').trim().slice(0, 40);
+    if (text.length < 5) return json(res, 400, { error: 'اكتب المقترح في سطرين على الأقل.' });
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const today = Number((await prep('SELECT COUNT(*) AS n FROM suggestions WHERE user_id = ? AND created_at >= ?').get(user.id, since)).n);
+    if (today >= 5) return json(res, 429, { error: 'وصلت حد المقترحات المسموح في اليوم (5). خلّي الباقي لبكرة.', limit: true });
+    await prep('INSERT INTO suggestions(user_id, body, page, status, created_at) VALUES(?,?,?,?,?)').run(user.id, text, page || null, 'open', now());
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/suggestions' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'المقترحات بيشوفها الوسيط المسؤول بس.' });
+    const rows = await prep(`
+      SELECT s.*, u.name AS user_name FROM suggestions s LEFT JOIN users u ON u.id = s.user_id
+      ORDER BY CASE WHEN s.status = 'open' THEN 0 ELSE 1 END, s.id DESC LIMIT 100
+    `).all();
+    return json(res, 200, {
+      suggestions: rows.map((r) => ({
+        id: r.id, body: r.body, page: r.page || '', status: r.status, outcome: r.outcome || null,
+        user: r.user_name || '—', createdAt: r.created_at,
+      })),
+    });
+  }
+
+  const suggestionCloseMatch = pathname.match(/^\/api\/admin\/suggestions\/(\d+)$/);
+  if (suggestionCloseMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'المقترحات بيقفلها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const outcome = body.outcome === 'dismiss' ? 'dismiss' : 'done';
+    const row = await prep('SELECT id FROM suggestions WHERE id = ?').get(Number(suggestionCloseMatch[1]));
+    if (!row) return json(res, 404, { error: 'المقترح مش موجود.' });
+    await prep('UPDATE suggestions SET status = ?, outcome = ?, handled_by = ?, handled_at = ? WHERE id = ?')
+      .run('closed', outcome, user.id, now(), row.id);
     return json(res, 200, { ok: true });
   }
 
