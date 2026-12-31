@@ -1198,7 +1198,7 @@ function favoritesView() {
   return `${header()}<h2>المفضلة</h2>
     <p class="muted">الإعلانات اللي حفظتها بسعرها الحالي، عشان ترجعلها من غير ما تلف في السوق.</p>
     ${list.length
-      ? `<div class="listings">${list.map((offer) => `${listingCard(offer)}<div class="actions"><button class="btn small ghost" data-fav-remove="${offer.id}">شيل من المفضلة</button></div>`).join('')}</div>`
+      ? `<div class="listings">${list.map((offer) => `<div class="fav-item">${listingCard(offer)}<button class="btn small" data-fav-remove="${offer.id}">شيل من المفضلة</button></div>`).join('')}</div>`
       : '<p class="muted">لسه مفيش حاجة في المفضلة. افتح أي إعلان واضغط "احفظ في المفضلة".</p>'}`;
 }
 
