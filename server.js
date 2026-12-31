@@ -1922,12 +1922,6 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
-  if (pathname === '/privacy' && method === 'GET') {
-    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
-    const body = `<div class="card">${PRIVACY_BODY}</div><a class="ghost" href="/">رجوع للتطبيق</a>`;
-    return send(200, pageShell({ title: 'سياسة الخصوصية · Sro Market', description: 'إيه البيانات اللي بنحفظها في Sro Market، ومين بيشوفها، وإزاي تحذف حسابك.', image: `${base}/og.png`, url: `${base}/privacy`, body })) || true;
-  }
-
   if (pathname === '/api/track' && method === 'GET') {
     const code = String(new URL(req.url, 'http://x').searchParams.get('code') || '').trim().toUpperCase();
     if (!/^ZM-[A-Z0-9]{4}$/.test(code)) return json(res, 400, { error: 'اكتب كود الأوردر زي ZM-AB12.' });
@@ -2623,6 +2617,12 @@ async function servePublicPage(req, res, pathname) {
       <a class="cta" href="/">افتح التطبيق</a>
     </div>${copyScript}`;
     return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/r/${encodeURIComponent(row.code)}`, body })) || true;
+  }
+
+  if (pathname === '/privacy' && method === 'GET') {
+    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
+    const body = `<div class="card">${PRIVACY_BODY}</div><a class="ghost" href="/">رجوع للتطبيق</a>`;
+    return send(200, pageShell({ title: 'سياسة الخصوصية · Sro Market', description: 'إيه البيانات اللي بنحفظها في Sro Market، ومين بيشوفها، وإزاي تحذف حسابك.', image: `${base}/og.png`, url: `${base}/privacy`, body })) || true;
   }
 
   if (pathname === '/market' || pathname === '/market/') {
