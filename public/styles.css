@@ -862,3 +862,9 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .profile-tile .tile-name { font-weight: 800; font-size: 16px; }
 .profile-tile .tile-sub { font-size: 12px; color: var(--ink-2); }
 .profile-tile .row-chevron { color: var(--ink-4); font-size: 20px; }
+
+/* المحفظة */
+.static-row { cursor: default; }
+.wallet-amount { font-size: 19px; font-weight: 800; }
+.ledger-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.ok-text { color: #59c98a; }
