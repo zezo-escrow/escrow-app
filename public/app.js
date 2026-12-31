@@ -404,6 +404,21 @@ function kOf(qty) {
   return `${Math.round(qty / 1000).toLocaleString('en-US')}k`;
 }
 
+function presenceText(lastSeen) {
+  if (!lastSeen) return '';
+  const t = new Date(lastSeen).getTime();
+  if (!Number.isFinite(t)) return '';
+  const mins = Math.round((Date.now() - t) / 60000);
+  if (mins <= 5) return 'متصل الآن';
+  return `آخر ظهور ${timeAgo(lastSeen)}`;
+}
+
+function presenceDot(lastSeen) {
+  const t = lastSeen ? new Date(lastSeen).getTime() : 0;
+  const online = t && Date.now() - t <= 5 * 60000;
+  return `<span class="presence ${online ? 'on' : ''}"><i></i>${presenceText(lastSeen)}</span>`;
+}
+
 function listingCard(offer) {
   const available = availableOf(offer);
   const unit = unitOf(offer);
@@ -418,6 +433,7 @@ function listingCard(offer) {
       <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
       ${payBadges(offer.payments)}
       <span class="listing-meta seller-line">${offer.sellerPhoto ? `<img class="mini-avatar" src="${esc(offer.sellerPhoto)}" alt="" />` : ''}${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
+      ${offer.sellerLastSeen ? `<span class="listing-meta">${presenceDot(offer.sellerLastSeen)}</span>` : ''}
     </span>
   </button>`;
 }
@@ -1305,6 +1321,7 @@ function offerView() {
           offer.payout.binance ? `<span class="pay-line">بينانس: <bdi>${esc(offer.payout.binance)}</bdi></span>` : '',
         ].filter(Boolean).join('')}</dd></div>
       <div><dt>مين يشوفها</dt><dd>${mine ? 'انت والمسؤول بس' : 'المسؤول بس'}</dd></div>` : ''}
+      <div><dt>آخر ظهور للبايع</dt><dd>${presenceDot(offer.sellerLastSeen)}</dd></div>
       <div><dt>نزل</dt><dd>${esc(timeAgo(offer.createdAt))}</dd></div>
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
