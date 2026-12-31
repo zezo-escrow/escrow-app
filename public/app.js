@@ -1306,7 +1306,7 @@ function offerView() {
           <label for="orderQty">عايز كام؟ (المتاح ${kOf(available)})</label>
           <select id="orderQty">${Array.from({ length: Math.floor(available / 1000) }, (_, i) => i + 1).map((k) => `<option value="${k * 1000}">${k.toLocaleString('en-US')}k · ${moneyIn(k * unitFor(offer, orderCur(offer)), orderCur(offer))}</option>`).join('')}</select>
         </div>
-        <p class="muted" id="orderTotal">الإجمالي ${moneyIn(Math.round((available / 1000) * unitFor(offer, orderCur(offer)) * 100) / 100, orderCur(offer))} · سعر الـ1k ${moneyIn(unitFor(offer, orderCur(offer)), orderCur(offer))}</p>
+        <div class="fee-calc" id="orderTotal"></div>
         <div class="actions"><button class="btn primary" data-open-order="${offer.id}" ${state.busy ? 'disabled' : ''}>اطلب أوردر</button>
         <p class="info-note">الطلب بيروح لصاحب الإعلان يوافق أو يرفض. مفيش شات ولا وسيلة تواصل غير بعد الموافقة.</p></div>`}
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
@@ -1691,10 +1691,17 @@ function attachQty() {
   if (!box || !total || !offer) return;
   const cur = orderCur(offer);
   const unit = unitFor(offer, cur);
+  const feePct = Number(state.feePct) || 5;
   const paint = () => {
     const n = Number(box.value);
     const value = Number.isFinite(n) && n > 0 ? Math.round((n / 1000) * unit * 100) / 100 : 0;
-    total.textContent = `الإجمالي ${moneyIn(value, cur)} · سعر الـ1k ${moneyIn(unit, cur)}`;
+    const fee = Math.round((value * feePct) / 100);
+    const net = Math.round((value - fee) * 100) / 100;
+    total.innerHTML = `
+      <div class="fee-line"><span>سعر الـ1k</span><b>${moneyIn(unit, cur)}</b></div>
+      <div class="fee-line"><span>هتدفع</span><b>${moneyIn(value, cur)}</b></div>
+      <div class="fee-line"><span>عمولة الوسيط (${feePct}%)</span><b>${moneyIn(fee, cur)}</b></div>
+      <div class="fee-line net"><span>البايع هيستلم</span><b>${moneyIn(net, cur)}</b></div>`;
   };
   box.addEventListener('change', paint);
   paint();
