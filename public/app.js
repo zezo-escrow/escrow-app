@@ -935,7 +935,7 @@ function menuView() {
       ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('faq', 'help', 'الأسئلة الشائعة', 'أهم 10 أسئلة عن الصفقة')}
-      ${menuRow('stats', 'doc', 'أرقام السوق', 'تداول وعمولات وإعلانات')}
+      ${state.me?.role === 'middle' ? menuRow('stats', 'doc', 'أرقام السوق', 'تداول وعمولات وإعلانات') : ''}
       ${menuRow('about', 'star', 'عن التطبيق', 'الإصدار والعمولة والتواصل')}
       ${menuRow('privacy', 'doc', 'سياسة الخصوصية', 'بياناتك ومين بيشوفها')}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
@@ -2169,6 +2169,9 @@ function faqView() {
 }
 
 function statsView() {
+  if (state.me?.role !== 'middle') {
+    return `${header()}<h2>أرقام السوق</h2><p class="muted">الصفحة دي للمسؤول بس.</p>`;
+  }
   const s = state.marketStats;
   if (!s) return `${header()}<p class="muted">جاري التحميل…</p>`;
   return `${header()}
@@ -2602,7 +2605,10 @@ function go(view) {
   if (view === 'wallet') loadWallet().then(render).catch(() => render());
   if (view === 'offer') loadWallet().then(render).catch(() => render());
   if (view === 'settings') loadWallet().then(render).catch(() => render());
-  if (view === 'stats') loadMarketStats().then(render).catch(() => render());
+  if (view === 'stats') {
+    if (state.me?.role === 'middle') loadMarketStats().then(render).catch(() => render());
+    else { state.marketStats = null; render(); return; }
+  }
   if (view === 'adminwallet') loadAdminWallet().then(render).catch(() => render());
   if (view === 'adminledger') loadUserLedger().then(render).catch(() => render());
   if (view === 'notices') loadNotices().then(() => { markNoticesRead(); render(); }).catch(() => render());
