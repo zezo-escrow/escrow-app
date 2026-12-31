@@ -416,6 +416,7 @@ function adsLabel(n) {
 }
 
 function matches(offer) {
+  if (offer.paused) return false;
   if (offer.soldOut || availableOf(offer) <= 0) return false;
   if (state.kind !== 'all' && offer.kind !== state.kind) return false;
   const cur = state.currency || 'all';
@@ -921,6 +922,7 @@ function menuView() {
       <button class="tile" data-go="settings">${menuIcon('gear')}<span>الإعدادات</span><span class="tile-sub">العمولة ${state.feePct} بالميّة</span></button>
     </div>
     <div class="rows">
+      ${menuRow('myads', 'doc', 'إعلاناتي', 'الكمية الفاضلة وإيقاف وتعديل')}
       ${menuRow('notices', 'bell', 'الإشعارات', (state.alerts?.notices || 0) ? `${state.alerts.notices} جديد` : 'كل اللي حصل على حسابك')}
       ${menuRow('wallet', 'card', 'المحفظة', 'رصيدك وإيداع وسحب')}
       ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
@@ -1785,7 +1787,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices', 'myads'];
 
 
 /* ===================== المحفظة ===================== */
@@ -2021,6 +2023,37 @@ function noticesView() {
   `;
 }
 
+/* ===================== إعلاناتي ===================== */
+function myAdsView() {
+  const mine = (state.offers || []).filter((o) => o.ownerId === state.me?.id);
+  const active = mine.filter((o) => !o.paused && availableOf(o) > 0);
+  const paused = mine.filter((o) => o.paused);
+  const gone = mine.filter((o) => !o.paused && availableOf(o) <= 0);
+  const card = (o) => `<section class="info-card">
+    <h3 class="info-title">${esc(kindLabel(o.kind))} · ${esc(o.server)}</h3>
+    <div class="fact-line"><span>الكمية</span><b>${silk(o.amount)}</b></div>
+    <div class="fact-line"><span>الفاضل</span><b>${silk(availableOf(o))}</b></div>
+    <div class="fact-line"><span>سعر الألف</span><b dir="ltr">${(o.payments || []).length ? (o.payments || []).map((m) => moneyIn(unitFor(o, CUR_OF[m]), CUR_OF[m])).join(' · ') : moneyIn(unitOf(o), 'EGP')}</b></div>
+    <div class="fact-line"><span>الحالة</span><b class="${o.paused ? 'warn-text' : availableOf(o) > 0 ? 'ok-text' : ''}">${o.paused ? 'موقوف' : availableOf(o) > 0 ? 'متاح في السوق' : 'خلص'}</b></div>
+    <div class="actions">
+      <button class="btn small" data-offer="${o.id}">افتح</button>
+      <button class="btn small ghost" data-edit-offer="${o.id}">تعديل</button>
+      <button class="btn small ghost" data-pause-offer="${o.id}" data-paused="${o.paused ? '1' : '0'}">${o.paused ? 'رجّعه للسوق' : 'وقّفه'}</button>
+      <button class="btn small danger" data-delete-offer="${o.id}">امسح</button>
+    </div>
+  </section>`;
+  return `${header()}
+    <h2>إعلاناتي</h2>
+    <p class="muted">كل إعلاناتك في مكان واحد: الكمية الفاضلة، السعر، وتقدر توقف إعلان مؤقتًا من غير ما تمسحه.</p>
+    <div class="stats">
+      <div class="stat"><span class="n">${active.length}</span><span class="l">متاح</span></div>
+      <div class="stat"><span class="n">${paused.length}</span><span class="l">موقوف</span></div>
+      <div class="stat"><span class="n">${gone.length}</span><span class="l">خلص</span></div>
+    </div>
+    ${mine.length ? [...active, ...paused, ...gone].map(card).join('') : `<p class="muted">مفيش إعلانات لسه.</p><div class="actions"><button class="btn primary" data-go="new">اعمل إعلان</button></div>`}
+  `;
+}
+
 function render() {
   applyChrome();
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
@@ -2057,6 +2090,7 @@ function render() {
     adminwallet: adminWalletView,
     adminledger: userLedgerView,
     notices: noticesView,
+    myads: myAdsView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
@@ -2382,7 +2416,7 @@ function go(view) {
   state.view = view;
   state.error = '';
   stopPolling();
-  if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
+  if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers' || view === 'myads') loadAll().then(render).catch(() => render());
   if (view === 'adminservers') loadAdminServers().then(render).catch(() => render());
   if (view === 'adminusers') loadAdminUsers().then(render).catch(() => render());
   if (view === 'adminstats') loadAdminStats().then(render).catch(() => render());
@@ -3008,6 +3042,19 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.soon) {
     toast(`${target.dataset.soon} هتتضاف قريب.`);
+    return;
+  }
+  if (target.dataset.pauseOffer) {
+    const id = Number(target.dataset.pauseOffer);
+    const nextPaused = target.dataset.paused !== '1';
+    try {
+      await api(`/api/offers/${id}/pause`, { method: 'POST', body: { paused: nextPaused } });
+      await loadAll();
+      toast(nextPaused ? 'الإعلان اتوقف وخرج من السوق.' : 'الإعلان رجع للسوق.');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نوقف الإعلان.');
+    }
+    render();
     return;
   }
   if (target.dataset.deleteOffer) {
