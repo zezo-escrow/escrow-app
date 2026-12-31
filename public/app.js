@@ -2227,12 +2227,13 @@ function noticeTarget(n) {
   const ref = String((n && n.ref) || '');
   if (ref.startsWith('order:')) {
     const id = Number(ref.slice(6));
-    return id ? { type: 'order', id } : null;
+    if (id) return { type: 'order', id };
   }
-  if (ref.startsWith('request:')) {
-    const id = Number(ref.slice(8));
-    return id ? { type: 'request', id } : null;
-  }
+  if (ref.startsWith('request:')) return { type: 'request' };
+  // إشعارات قديمة من غير مرجع: نستخرج كود الأوردر من نص الإشعار.
+  const code = String((n && n.body) || '').match(/ZM-[A-Z0-9]{4}/);
+  if (code) return { type: 'code', code: code[0] };
+  if (n && (n.kind === 'order_request' || n.kind === 'admin_order_request')) return { type: 'request' };
   return null;
 }
 
@@ -3342,10 +3343,12 @@ app.addEventListener('click', async (event) => {
       render();
       return;
     }
-    if (spot.type === 'order') {
+    if (spot.type === 'order' || spot.type === 'code') {
       try {
-        const { order } = await api('/api/orders/' + spot.id);
-        state.order = order;
+        const data = spot.type === 'order'
+          ? await api('/api/orders/' + spot.id)
+          : await api('/api/orders/by-code?code=' + encodeURIComponent(spot.code));
+        state.order = data.order;
         state.messages = [];
         go('order');
         await refreshMessages();
