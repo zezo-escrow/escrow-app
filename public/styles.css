@@ -891,3 +891,7 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .offline { max-width: 460px; margin: 12vh auto 0; text-align: center; display: grid; gap: 10px; }
 .offline-mark { width: 56px; height: 56px; margin: 0 auto 4px; border-radius: 50%; background: rgba(244,81,74,.14); color: var(--red); font-size: 28px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
 .offline h2 { margin: 0; }
+/* خطوات HONOR */
+.honor-steps { margin-top: 10px; }
+.honor-steps summary { cursor: pointer; font-size: 14px; color: var(--ink-2); padding: 6px 0; }
+.honor-steps .steps { margin-top: 8px; }
