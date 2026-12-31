@@ -925,6 +925,7 @@ function menuView() {
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
       ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
+      ${state.me?.role === 'middle' ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
@@ -996,6 +997,11 @@ function settingsView() {
       <h3 class="info-title">أرقام التطبيق</h3>
       <p class="info-note">التداول والعمولات ومتوسط وقت التسليم، وتنزيل كل الأوردرات.</p>
       <div class="actions"><button class="btn" data-go="adminstats">افتح الأرقام</button></div>
+    </section>
+    <section class="info-card">
+      <h3 class="info-title">البلاغات</h3>
+      <p class="info-note">بلاغات المستخدمين عن الإعلانات: افتح الإعلان، اتصرف أو تجاهل.</p>
+      <div class="actions"><button class="btn" data-go="adminreports">شوف البلاغات</button></div>
     </section>
     <section class="info-card">
       <h3 class="info-title">الحسابات</h3>
@@ -1161,6 +1167,85 @@ function shareLink(kind, value) {
   copy();
 }
 
+function reportView() {
+  const r = state.report;
+  if (!r) return `${header()}<p class="muted">مفيش حاجة مبلّغ عنها.</p>`;
+  const REASONS = ['سعر وهمي', 'نصّاب أو احتيال', 'كلام غير مناسب', 'إعلان مكرر', 'حاجة تانية'];
+  return `${header()}
+    <h2>بلّغ عن الإعلان</h2>
+    <p class="muted">البلاغ بيروح للمسؤول بس. صاحب الإعلان مش هيشوف مين بلّغ، والمسؤول هو اللي يقرر.</p>
+    ${r.label ? `<div class="note">${esc(r.label)}</div>` : ''}
+    <div class="chips">${REASONS.map((x) => `<button type="button" class="chip${r.reason === x ? ' is-active' : ''}" data-report-reason="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <div class="field"><label for="reportNote">تفاصيل زيادة (اختياري)</label><textarea id="reportNote" maxlength="400" rows="3" placeholder="اكتب اللي حصل بالظبط">${esc(r.note || '')}</textarea></div>
+    ${state.reportError ? `<p class="error">${esc(state.reportError)}</p>` : ''}
+    <div class="actions">
+      <button class="btn primary" data-send-report="1">ابعت البلاغ</button>
+      <button class="btn ghost" data-cancel-report="1">إلغاء</button>
+    </div>`;
+}
+
+function adminReportsView() {
+  const list = state.adminReports || [];
+  const open = list.filter((r) => r.status === 'open').length;
+  if (!list.length) return `${header()}<h2>البلاغات</h2><p class="muted">مفيش بلاغات لسه.</p>`;
+  const rows = list.map((r) => `<div class="acct-row">
+      <div class="acct-head">
+        <span class="avatar small">${esc((r.reason || '?').charAt(0))}</span>
+        <div class="acct-main">
+          <b>${esc(r.reason)}</b>
+          <span class="muted">${esc(r.type === 'offer' ? `إعلان ${r.target || r.targetId}` : `حساب ${r.target || r.targetId}`)} · بلّغ: ${esc(r.reporter)} · ${esc(timeAgo(r.createdAt))}</span>
+        </div>
+      </div>
+      ${r.note ? `<p class="acct-note">${esc(r.note)}</p>` : ''}
+      ${r.status === 'open'
+        ? `<div class="admin-inline-actions">
+             ${r.type === 'offer' ? `<button class="btn small" data-open-report-offer="${r.targetId}">افتح الإعلان</button>` : ''}
+             <button class="btn small primary" data-close-report="${r.id}" data-outcome="handled">اتصرف</button>
+             <button class="btn small ghost" data-close-report="${r.id}" data-outcome="dismiss">اتجاهل</button>
+           </div>`
+        : `<p class="muted">${r.outcome === 'dismiss' ? 'اتجاهل' : 'اتصرف فيه'} · ${esc(timeAgo(r.createdAt))}</p>`}
+    </div>`).join('');
+  return `${header()}<h2>البلاغات${open ? ` · ${open} مفتوح` : ''}</h2>
+    <p class="muted">بلاغات المستخدمين عن الإعلانات. تقدر تفتح الإعلان، وبعدها تتصرف من إدارة الحسابات (تحذير، منع إعلانات، إيقاف) أو تتجاهل البلاغ.</p>
+    ${rows}`;
+}
+
+async function sendReport() {
+  const r = state.report;
+  if (!r) return;
+  if (!r.reason) { state.reportError = 'اختار سبب البلاغ الأول.'; render(); return; }
+  const note = document.getElementById('reportNote');
+  try {
+    const res = await api('/api/reports', { method: 'POST', body: { targetType: r.type, targetId: r.id, reason: r.reason, note: note ? note.value : '' } });
+    state.report = null;
+    state.reportError = '';
+    toast(res.duplicate ? 'عندنا بلاغ منك على ده بالفعل، شكرًا.' : 'وصل البلاغ للمسؤول، شكرًا.');
+    go('offer');
+  } catch (e) {
+    state.reportError = e.message || 'البلاغ مروحش، جرب تاني.';
+    render();
+  }
+}
+
+async function closeReport(id, outcome) {
+  try {
+    await api('/api/admin/reports/' + id, { method: 'POST', body: { outcome } });
+    await loadAdminReports();
+    toast(outcome === 'dismiss' ? 'البلاغ اتجاهل.' : 'البلاغ اتقفل.');
+    render();
+  } catch (e) {
+    toast(e.message || 'مش قادرين نقفل البلاغ.');
+  }
+}
+
+async function loadAdminReports() {
+  if (!state.me || state.me.role !== 'middle') { state.adminReports = []; return; }
+  try {
+    const res = await api('/api/admin/reports');
+    state.adminReports = res.reports || [];
+  } catch { state.adminReports = []; }
+}
+
 function offerView() {
   const offer = state.selectedOffer;
   if (!offer) return `${header()}<p class="muted">اختار إعلان الأول.</p>`;
@@ -1186,6 +1271,7 @@ function offerView() {
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
     <div class="actions"><button class="btn ghost" data-share-ad="${offer.id}">شارك الإعلان بلينك</button></div>
+    ${mine ? '' : `<div class="actions"><button class="btn ghost" data-report-offer="${offer.id}">بلّغ عن الإعلان</button></div>`}
     ${mine
       ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${silk(available)}، والأصل ${silk(offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
       <div class="actions">
@@ -1398,7 +1484,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'report'];
 
 function render() {
   applyChrome();
@@ -1418,6 +1504,8 @@ function render() {
     adminservers: adminServersView,
     adminusers: adminUsersView,
     adminstats: adminStatsView,
+    adminreports: adminReportsView,
+    report: reportView,
     terms: termsView,
     agreement: agreementView,
     support: supportView,
@@ -1690,6 +1778,7 @@ function go(view) {
   if (view === 'adminservers') loadAdminServers().then(render).catch(() => render());
   if (view === 'adminusers') loadAdminUsers().then(render).catch(() => render());
   if (view === 'adminstats') loadAdminStats().then(render).catch(() => render());
+  if (view === 'adminreports') loadAdminReports().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
     state.supportMessages = [];
@@ -1968,6 +2057,40 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.reportOffer) {
+    const offer = state.selectedOffer;
+    state.report = { type: 'offer', id: Number(target.dataset.reportOffer), reason: '', note: '', label: offer ? `${kindLabel(offer.kind)} · ${offer.server} · ${offer.seller}` : '' };
+    state.reportError = '';
+    go('report');
+    return;
+  }
+  if (target.dataset.reportReason) {
+    state.report = { ...(state.report || {}), reason: target.dataset.reportReason };
+    render();
+    return;
+  }
+  if (target.dataset.cancelReport) {
+    state.report = null;
+    state.reportError = '';
+    go('offer');
+    return;
+  }
+  if (target.dataset.sendReport) {
+    sendReport();
+    return;
+  }
+  if (target.dataset.closeReport) {
+    closeReport(Number(target.dataset.closeReport), target.dataset.outcome);
+    return;
+  }
+  if (target.dataset.openReportOffer) {
+    api('/api/offers/' + target.dataset.openReportOffer).then(({ offer }) => {
+      if (!offer) return toast('الإعلان ده مش موجود.');
+      state.selectedOffer = offer;
+      go('offer');
+    }).catch(() => toast('مش قادرين نفتح الإعلان دلوقتي.'));
     return;
   }
   if (target.dataset.shareAd) {
