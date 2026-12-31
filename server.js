@@ -1614,6 +1614,203 @@ async function handleApi(req, res, pathname) {
   return json(res, 404, { error: 'not found' });
 }
 
+
+// ============ صفحات عامة بلينكات قابلة للمشاركة (من غير تسجيل دخول) ============
+const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function siteBase(req) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim();
+  return `https://${host}`;
+}
+
+function pageShell({ title, description, image, url, body }) {
+  return `<!doctype html>
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>${escHtml(title)}</title>
+<meta name="description" content="${escHtml(description)}" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Sro Market" />
+<meta property="og:title" content="${escHtml(title)}" />
+<meta property="og:description" content="${escHtml(description)}" />
+<meta property="og:url" content="${escHtml(url)}" />
+<meta property="og:image" content="${escHtml(image)}" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="theme-color" content="#0e1116" />
+<link rel="icon" type="image/svg+xml" href="/logo.svg" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<style>
+  :root { --page:#0e1116; --card:#171c23; --ink:#eef1f5; --ink-2:#99a3ae; --hairline:#232a33; --red:#f4514a; --gold:#e5b95f; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--page); color:var(--ink); font-family:-apple-system,"Segoe UI",Tahoma,system-ui,sans-serif; }
+  .wrap { max-width:640px; margin:0 auto; padding:18px 16px 40px; }
+  .brand { display:flex; align-items:center; justify-content:center; gap:8px; margin:6px 0 18px; text-decoration:none; color:var(--ink); }
+  .brand img { width:30px; height:30px; }
+  .brand b { font-size:17px; letter-spacing:.08em; }
+  .card { background:var(--card); border:1px solid var(--hairline); border-radius:16px; padding:16px; margin-bottom:12px; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  h2 { font-size:16px; margin:18px 0 8px; }
+  p { line-height:1.75; color:var(--ink-2); margin:6px 0; font-size:14px; }
+  .price { font-size:24px; font-weight:800; color:var(--gold); }
+  .meta { font-size:13px; color:var(--ink-2); }
+  .row { display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--hairline); font-size:14px; }
+  .row:last-child { border-bottom:0; }
+  .row span { color:var(--ink-2); }
+  .row b { font-weight:700; }
+  .cta { display:block; text-align:center; text-decoration:none; background:var(--red); color:#fff; font-weight:700; border-radius:12px; padding:14px; margin-top:14px; }
+  .ghost { display:block; text-align:center; text-decoration:none; color:var(--ink); border:1px solid var(--hairline); border-radius:12px; padding:12px; margin-top:8px; }
+  .thumb { width:100%; max-height:280px; object-fit:cover; border-radius:12px; margin-bottom:12px; }
+  .chip { display:inline-block; font-size:12px; padding:3px 10px; border-radius:999px; border:1px solid var(--hairline); color:var(--ink-2); margin-inline-end:6px; }
+  .empty { text-align:center; padding:26px 10px; color:var(--ink-2); font-size:14px; }
+  .foot { text-align:center; font-size:12px; color:var(--ink-2); margin-top:18px; }
+</style>
+</head><body><div class="wrap">
+<a class="brand" href="/"><img src="/logo.svg" alt="" /><b>SRO MARKET</b></a>
+${body}
+<p class="foot">وساطة سلك مضمونة · السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا</p>
+</div></body></html>`;
+}
+
+function moneyText(amount, cur) {
+  const n = Number(amount) || 0;
+  if (cur === 'USD') return `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  return `${n.toLocaleString('en-US')} ج.م`;
+}
+
+async function servePublicPage(req, res, pathname) {
+  const base = siteBase(req);
+  const send = (code, html) => {
+    res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(html);
+  };
+  const copyBtn = `<button class="ghost" type="button" data-copy="1" style="width:100%;font:inherit;background:transparent">انسخ اللينك</button>`;
+  const copyScript = `<script>document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){navigator.clipboard.writeText(location.href).then(function(){b.textContent='اتنسخ';setTimeout(function(){b.textContent='انسخ اللينك';},1600);}).catch(function(){});});});</script>`;
+
+  const adMatch = pathname.match(/^\/ad\/(\d+)\/?$/);
+  const userMatch = pathname.match(/^\/u\/([^\/]+)\/?$/);
+
+  if (adMatch) {
+    const id = Number(adMatch[1]);
+    const row = await prep(`
+      SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?
+    `).get(id);
+    if (!row) {
+      return send(404, pageShell({ title: 'الإعلان مش موجود · Sro Market', description: 'الإعلان ده اتشال أو خلص.', image: `${base}/icon-512.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الإعلان مش موجود</h1><p>يمكن صاحبه مسحه أو خلص السلك.</p><a class="cta" href="/">شوف السوق</a></div>' })) || true;
+    }
+    const unit = row.unit_price == null || !row.unit_price ? Math.round((row.price / row.amount) * 1000) : row.unit_price;
+    const unitUsd = row.unit_price_usd == null || !Number(row.unit_price_usd) ? null : Number(row.unit_price_usd);
+    const kindText = row.kind === 'sell' ? 'بيبيع سلك' : 'بيشتري سلك';
+    const priceText = unitUsd ? `${moneyText(unitUsd, 'USD')} للـ1k` : `${moneyText(unit, 'EGP')} للـ1k`;
+    const title = `${unitUsd ? moneyText(unitUsd, 'USD') : moneyText(unit, 'EGP')} / 1k · ${row.server} · Sro Market`;
+    const description = `${kindText} ${Number(row.amount).toLocaleString('en-US')} سلك على سيرفر ${row.server} مع وساطة مضمونة. البايع ${row.owner_name}.`;
+    const deals = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'done'").get(row.user_id)).n);
+    const feePct = Number(await getSetting('fee_pct', '5'));
+    const pays = String(row.payments || '').split(',').filter(Boolean).map((m) => (m === 'vodafone' ? 'فودافون كاش' : 'بينانس')).join(' · ') || '—';
+    const body = `<div class="card">
+      ${row.photo ? `<img class="thumb" src="/api/photo/${row.id}" alt="" />` : ''}
+      <h1>${escHtml(kindText)} · ${escHtml(row.server)}</h1>
+      <div class="price"><bdi>${escHtml(priceText)}</bdi></div>
+      <p class="meta">الكمية المتاحة: <bdi>${Number(row.remaining == null ? row.amount : row.remaining).toLocaleString('en-US')}</bdi> سلك</p>
+      <div class="row"><span>البايع</span><b><a href="/u/${encodeURIComponent(row.owner_name)}" style="color:var(--ink)">${escHtml(row.owner_name)}</a></b></div>
+      <div class="row"><span>صفقات مكتملة للبايع</span><b><bdi>${deals}</bdi></b></div>
+      <div class="row"><span>طرق الدفع</span><b>${escHtml(pays)}</b></div>
+      <div class="row"><span>العمولة</span><b><bdi>${feePct}%</bdi> من اللي بيستلم الفلوس</b></div>
+      ${row.note ? `<p>${escHtml(row.note)}</p>` : ''}
+      <a class="cta" href="/?ad=${row.id}">افتح الإعلان في التطبيق</a>
+      <div style="margin-top:8px">${copyBtn}</div>
+      <a class="ghost" href="/market">شوف باقي السوق</a>
+    </div>${copyScript}`;
+    return send(200, pageShell({ title, description, image: `${base}/icon-512.png`, url: `${base}/ad/${row.id}`, body })) || true;
+  }
+
+  if (userMatch) {
+    const raw = decodeURIComponent(userMatch[1]).trim();
+    const owner = await prep('SELECT id, name, created_at, role, deleted_at FROM users WHERE lower(name) = lower(?)').get(raw);
+    if (!owner || owner.deleted_at) {
+      return send(404, pageShell({ title: 'الحساب مش موجود · Sro Market', description: 'الحساب ده مش موجود.', image: `${base}/icon-512.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الحساب مش موجود</h1><a class="cta" href="/">شوف السوق</a></div>' })) || true;
+    }
+    const offers = await prep('SELECT * FROM offers WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(owner.id);
+    const deals = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'done'").get(owner.id)).n);
+    const buys = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE buyer_id = ? AND status = 'done'").get(owner.id)).n);
+    const since = owner.created_at ? String(owner.created_at).slice(0, 10) : '';
+    const list = offers.length
+      ? offers.map((o) => {
+        const unit = o.unit_price == null || !o.unit_price ? Math.round((o.price / o.amount) * 1000) : o.unit_price;
+        const unitUsd = o.unit_price_usd == null || !Number(o.unit_price_usd) ? null : Number(o.unit_price_usd);
+        return `<a class="row" href="/ad/${o.id}" style="text-decoration:none;color:inherit">
+          <span>${escHtml(o.kind === 'sell' ? 'بيع' : 'شراء')} · ${escHtml(o.server)} · <bdi>${Number(o.remaining == null ? o.amount : o.remaining).toLocaleString('en-US')}</bdi> سلك</span>
+          <b><bdi>${unitUsd ? escHtml(moneyText(unitUsd, 'USD')) : escHtml(moneyText(unit, 'EGP'))}</bdi> للـ1k</b>
+        </a>`;
+      }).join('')
+      : '<div class="empty">مفيش إعلانات شغالة دلوقتي.</div>';
+    const title = `${owner.name} · Sro Market`;
+    const description = `${deals} صفقة بيع و${buys} صفقة شراء مكتملة على Sro Market.`;
+    const body = `<div class="card">
+      <h1>${escHtml(owner.name)}</h1>
+      <p class="meta">عضو من <bdi>${escHtml(since)}</bdi>${owner.role === 'middle' ? ' · وسيط مسؤول' : ''}</p>
+      <div class="row"><span>صفقات باعها وخلصت</span><b><bdi>${deals}</bdi></b></div>
+      <div class="row"><span>صفقات اشترى فيها وخلصت</span><b><bdi>${buys}</bdi></b></div>
+      <a class="cta" href="/">افتح السوق</a>
+      <div style="margin-top:8px">${copyBtn}</div>
+    </div>
+    <h2>إعلاناته</h2>
+    <div class="card">${list}</div>${copyScript}`;
+    return send(200, pageShell({ title, description, image: `${base}/icon-512.png`, url: `${base}/u/${encodeURIComponent(owner.name)}`, body })) || true;
+  }
+
+  if (pathname === '/market' || pathname === '/market/') {
+    const perServer = await prep(`
+      SELECT server,
+             COUNT(*) AS n,
+             MIN(NULLIF(unit_price, 0)) AS best_egp,
+             MIN(NULLIF(unit_price_usd, 0)) AS best_usd
+      FROM offers
+      WHERE COALESCE(remaining, amount) > 0
+      GROUP BY server ORDER BY COUNT(*) DESC, server ASC
+    `).all();
+    const latest = await prep(`
+      SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id
+      WHERE COALESCE(of.remaining, of.amount) > 0 ORDER BY of.id DESC LIMIT 20
+    `).all();
+    const serverRows = perServer.length
+      ? perServer.map((r) => {
+        const bits = [];
+        if (r.best_egp) bits.push(`<bdi>${escHtml(moneyText(r.best_egp, 'EGP'))}</bdi>`);
+        if (r.best_usd) bits.push(`<bdi>${escHtml(moneyText(r.best_usd, 'USD'))}</bdi>`);
+        return `<div class="row"><span>${escHtml(r.server)} <i style="font-style:normal;color:var(--ink-2);font-size:12px">· <bdi>${r.n}</bdi> إعلان</i></span><b>${bits.join(' · ') || '—'} <i style="font-style:normal;color:var(--ink-2);font-size:12px">للـ1k</i></b></div>`;
+      }).join('')
+      : '<div class="empty">مفيش إعلانات شغالة دلوقتي. أول ما ينزل إعلان هيظهر هنا.</div>';
+    const adRows = latest.map((o) => {
+      const unit = o.unit_price == null || !o.unit_price ? Math.round((o.price / o.amount) * 1000) : o.unit_price;
+      const unitUsd = o.unit_price_usd == null || !Number(o.unit_price_usd) ? null : Number(o.unit_price_usd);
+      return `<a class="row" href="/ad/${o.id}" style="text-decoration:none;color:inherit">
+        <span>${escHtml(o.kind === 'sell' ? 'بيع' : 'شراء')} · ${escHtml(o.server)} · ${escHtml(o.owner_name)}</span>
+        <b><bdi>${unitUsd ? escHtml(moneyText(unitUsd, 'USD')) : escHtml(moneyText(unit, 'EGP'))}</bdi> للـ1k</b>
+      </a>`;
+    }).join('');
+    const body = `<div class="card">
+      <h1>سوق السلك · Sro Market</h1>
+      <p>وساطة مضمونة بين لاعبي السيرفرات: السلك بيتقفل عند الوسيط، والفلوس بتتقفل عنده، ومحدش بياخد حقه غير لما التاني يخلّص.</p>
+      <a class="cta" href="/">افتح التطبيق</a>
+      <div style="margin-top:8px">${copyBtn}</div>
+    </div>
+    <h2>أرخص سعر للـ1k في كل سيرفر</h2>
+    <div class="card">${serverRows}</div>
+    <h2>أحدث الإعلانات</h2>
+    <div class="card">${adRows || '<div class="empty">مفيش إعلانات لسه.</div>'}</div>${copyScript}`;
+    return send(200, pageShell({
+      title: 'سوق السلك · Sro Market',
+      description: 'أفضل أسعار السلك في سيرفرات Silkroad مع وساطة مضمونة.',
+      image: `${base}/icon-512.png`,
+      url: `${base}/market`,
+      body,
+    })) || true;
+  }
+
+  return false;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
@@ -1622,6 +1819,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (url.pathname.startsWith('/uploads/') && serveUpload(res, url.pathname)) return;
+    if (await servePublicPage(req, res, url.pathname)) return;
     if (serveStatic(req, res, url.pathname)) return;
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('Not found');
