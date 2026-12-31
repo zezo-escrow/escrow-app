@@ -226,6 +226,7 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS agreed_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_alerts INTEGER DEFAULT 1');
+  await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS paused INTEGER DEFAULT 0');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS from_wallet INTEGER DEFAULT 0');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS wallet_funded INTEGER DEFAULT 0');
   await pool.query('ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS from_wallet INTEGER DEFAULT 0');
@@ -494,6 +495,7 @@ function offerView(row, viewer) {
       : null,
     payoutHidden: !canSeeContact && !!(row.vodafone || row.binance),
     remaining: row.remaining == null ? row.amount : row.remaining,
+    paused: Number(row.paused || 0) === 1,
     unitPrice: row.unit_price == null ? Math.round((row.price / row.amount) * 1000) : row.unit_price,
     unitPriceUsd: row.unit_price_usd == null ? null : Number(row.unit_price_usd),
     priceUsd: row.price_usd == null ? null : Number(row.price_usd),
@@ -1107,9 +1109,22 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/offers' && method === 'GET') {
     const rows = await prep(`
       SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role, u.last_seen AS owner_last_seen FROM offers of JOIN users u ON u.id = of.user_id
+      WHERE COALESCE(of.paused, 0) = 0 OR of.user_id = ?
       ORDER BY of.id DESC LIMIT 200
-    `).all();
+    `).all(user ? user.id : 0);
     return json(res, 200, { offers: rows.map((row) => offerView(row, user)) });
+  }
+
+  const pauseMatch = pathname.match(/^\/api\/offers\/(\d+)\/pause$/);
+  if (pauseMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const row = await prep('SELECT id, user_id FROM offers WHERE id = ?').get(Number(pauseMatch[1]));
+    if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
+    if (row.user_id !== user.id && user.role !== 'middle') return json(res, 403, { error: 'الإعلان ده مش بتاعك.' });
+    const paused = body.paused === false || body.paused === 'false' || body.paused === 0 ? 0 : 1;
+    await prep('UPDATE offers SET paused = ? WHERE id = ?').run(paused, row.id);
+    return json(res, 200, { ok: true, paused: paused === 1 });
   }
 
   if (pathname === '/api/offers' && method === 'POST') {
