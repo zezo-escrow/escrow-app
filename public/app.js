@@ -937,11 +937,20 @@ function howView() {
 function menuView() {
   const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled').length;
   return `${header()}${chips()}
+    <button class="tile profile-tile" data-go="account">
+      ${state.me?.photoUrl
+        ? `<img class="avatar-img" src="${esc(state.me.photoUrl)}" alt="" />`
+        : `<span class="avatar">${esc((state.me?.name || 'ز').trim().charAt(0).toUpperCase())}</span>`}
+      <span class="tile-text">
+        <span class="tile-name">${esc(state.me?.name || '')}</span>
+        <span class="tile-sub">${state.me?.role === 'middle' ? 'وسيط مسؤول · ملفك الشخصي' : 'ملفك الشخصي'}</span>
+      </span>
+      <span class="row-chevron">‹</span>
+    </button>
     <div class="tiles">
       <button class="tile" data-go="myorders">${menuIcon('doc')}<span>طلباتي${open ? ` · ${open}` : ''}</span></button>
     </div>
     <div class="rows">
-      ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
