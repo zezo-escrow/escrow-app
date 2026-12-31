@@ -1931,6 +1931,8 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/market/stats' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'أرقام السوق بتظهر للمسؤول بس.' });
     const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS silk FROM orders WHERE status = 'done'");
     const egp = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND COALESCE(currency,'EGP') = 'EGP'");
     const usd = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND currency = 'USD'");
