@@ -2220,6 +2220,42 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true, role: 'user' });
   }
 
+  if (pathname === '/api/account/delete' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const confirmName = String(body.confirm || '').trim();
+    if (confirmName.toLowerCase() !== String(user.name).trim().toLowerCase()) {
+      return json(res, 400, { error: 'اكتب اسم حسابك بالظبط عشان نتأكد إنك قاصد تحذفه.' });
+    }
+    if (user.role === 'middle') return json(res, 400, { error: 'حساب المسؤول مش بيتمسح من هنا.' });
+    const open = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE (seller_id = ? OR buyer_id = ? OR middle_id = ?) AND status NOT IN ('done','canceled')").get(user.id, user.id, user.id)).n);
+    if (open > 0) return json(res, 400, { error: `عندك ${open} أوردر لسه مفتوح. اقفله أو الغيه الأول وبعدين احذف حسابك.` });
+    const balEGP = await walletBalance(user.id, 'EGP');
+    const balUSD = await walletBalance(user.id, 'USD');
+    if (balEGP > 0 || balUSD > 0) {
+      return json(res, 400, { error: 'لسه في رصيد في محفظتك. اطلب سحبه الأول وبعدين احذف حسابك.', hasBalance: true });
+    }
+    const history = Number((await prep('SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? OR buyer_id = ?').get(user.id, user.id)).n);
+    const target = await prep('SELECT email FROM users WHERE id = ?').get(user.id);
+    await prep('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    await prep('DELETE FROM notices WHERE user_id = ?').run(user.id);
+    await prep('DELETE FROM support_messages WHERE user_id = ?').run(user.id);
+    await prep('DELETE FROM order_requests WHERE (owner_id = ? OR requester_id = ?) AND status = ?').run(user.id, user.id, 'pending');
+    await prep('DELETE FROM offers WHERE user_id = ?').run(user.id);
+    await prep('DELETE FROM favorites WHERE user_id = ?').run(user.id).catch(() => {});
+    if (target && target.email) await prep('DELETE FROM email_codes WHERE lower(email) = lower(?)').run(target.email);
+    if (history > 0) {
+      await prep(`UPDATE users SET name = ?, pass_hash = ?, email = NULL, phone = NULL, photo = NULL,
+                  blocked_ads = 0, suspended = 0, warn_count = 0, warned_at = NULL, admin_note = NULL, deleted_at = ?
+                  WHERE id = ?`)
+        .run(`حساب محذوف #${user.id}`, hashPassword(crypto.randomBytes(18).toString('hex')), now(), user.id);
+    } else {
+      await prep('DELETE FROM users WHERE id = ?').run(user.id);
+    }
+    clearSessionCookie(res);
+    return json(res, 200, { ok: true, mode: history > 0 ? 'anonymized' : 'deleted' });
+  }
+
   if (pathname === '/api/admin/users/delete' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
