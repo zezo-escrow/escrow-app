@@ -526,6 +526,8 @@ function orderView(row, viewer) {
       : null,
     agreement: { seller: row.seller_agreed || null, buyer: row.buyer_agreed || null },
     middleSeen: !!row.middle_seen,
+    fromWallet: Number(row.from_wallet || 0) === 1,
+    walletFunded: Number(row.wallet_funded || 0) === 1,
     createdAt: row.created_at,
     seller: { id: row.seller_id, name: row.seller_name, photoUrl: row.seller_photo ? `/api/user-photo/${row.seller_id}` : null },
     buyer: { id: row.buyer_id, name: row.buyer_name, photoUrl: row.buyer_photo ? `/api/user-photo/${row.buyer_id}` : null },
@@ -1629,6 +1631,218 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { feePct: fee, usdEgp: Number(await getSetting('usd_egp', '50')) });
   }
 
+  // ================= المحفظة =================
+  const entryView = (e) => ({
+    id: e.id,
+    currency: e.currency,
+    amount: Number(e.amount),
+    kind: e.kind,
+    kindLabel: KIND_AR[e.kind] || e.kind,
+    ref: e.ref || null,
+    memo: e.memo || null,
+    balanceAfter: Number(e.balance_after),
+    createdAt: e.created_at,
+  });
+  const requestView = (r) => ({
+    id: r.id,
+    kind: r.kind,
+    currency: r.currency,
+    amount: Number(r.amount),
+    method: r.method,
+    reference: r.reference || null,
+    dest: r.dest || null,
+    status: r.status,
+    note: r.note || null,
+    decidedAt: r.decided_at || null,
+    createdAt: r.created_at,
+    userName: r.user_name || null,
+  });
+
+  if (pathname === '/api/wallet' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const balances = {};
+    for (const c of CURRENCIES) balances[c] = await walletBalance(user.id, c);
+    const entries = await prep('SELECT id, currency, amount, kind, ref, memo, balance_after, created_at FROM wallet_entries WHERE user_id = ? ORDER BY id DESC LIMIT 60').all(user.id);
+    const requests = await prep('SELECT * FROM wallet_requests WHERE user_id = ? ORDER BY id DESC LIMIT 30').all(user.id);
+    return json(res, 200, {
+      balances,
+      entries: entries.map(entryView),
+      requests: requests.map(requestView),
+      destinations: {
+        vodafone: (await getSetting('wallet_vodafone', '')) || '',
+        binance: (await getSetting('wallet_binance', '')) || '',
+      },
+      limits: { minEGP: 50, minUSD: 2, maxEGP: 100000, maxUSD: 5000 },
+    });
+  }
+
+  if (pathname === '/api/wallet/request' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const kind = body.kind === 'withdraw' ? 'withdraw' : body.kind === 'deposit' ? 'deposit' : null;
+    if (!kind) return json(res, 400, { error: 'اختار إيداع أو سحب.' });
+    const currency = String(body.currency || '').toUpperCase();
+    if (!CURRENCIES.includes(currency)) return json(res, 400, { error: 'اختار الجنيه أو الدولار.' });
+    const method = currency === 'USD' ? 'binance' : 'vodafone';
+    const amount = money2(body.amount);
+    const min = currency === 'USD' ? 2 : 50;
+    const max = currency === 'USD' ? 5000 : 100000;
+    if (!Number.isFinite(amount) || amount < min) return json(res, 400, { error: `أقل مبلغ ${min} ${currency === 'USD' ? 'دولار' : 'جنيه'}.` });
+    if (amount > max) return json(res, 400, { error: `أقصى مبلغ في الطلب ${max} ${currency === 'USD' ? 'دولار' : 'جنيه'}. اتكلم مع المسؤول لو أكبر من كده.` });
+    const pending = await prep("SELECT COUNT(*) AS n FROM wallet_requests WHERE user_id = ? AND kind = ? AND status = 'pending'").get(user.id, kind);
+    if (Number(pending.n) >= 3) return json(res, 400, { error: 'عندك 3 طلبات مستنية بالفعل. استنى المسؤول يرد عليها.' });
+    const reference = String(body.reference || '').trim().slice(0, 120);
+    const dest = String(body.dest || '').trim().slice(0, 120);
+    if (kind === 'deposit' && reference.length < 4) return json(res, 400, { error: 'اكتب رقم عملية التحويل أو رقم المحفظة اللي حوّلت منها.' });
+    if (kind === 'withdraw') {
+      if (dest.length < 6) return json(res, 400, { error: 'اكتب رقم المحفظة أو عنوان Binance اللي تبعت عليه.' });
+      const bal = await walletBalance(user.id, currency);
+      if (bal < amount) return json(res, 400, { error: `رصيدك ${bal} ${currency === 'USD' ? '$' : 'ج.م'} ومش كافي للسحب.` });
+    }
+    const info = await prep('INSERT INTO wallet_requests(user_id, kind, currency, amount, method, reference, dest, status, created_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id')
+      .run(user.id, kind, currency, amount, method, kind === 'deposit' ? reference : null, kind === 'withdraw' ? dest : null, 'pending', now());
+    return json(res, 200, { request: { id: Number(info.rows[0].id), kind, currency, amount, status: 'pending' } });
+  }
+
+  if (pathname === '/api/wallet/cancel' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const id = Number(body.id);
+    const row = await prep('SELECT * FROM wallet_requests WHERE id = ? AND user_id = ?').get(id, user.id);
+    if (!row) return json(res, 404, { error: 'الطلب مش موجود.' });
+    if (row.status !== 'pending') return json(res, 400, { error: 'الطلب ده اتقرر خلاص.' });
+    await prep("UPDATE wallet_requests SET status = 'canceled', decided_at = ? WHERE id = ? AND status = 'pending'").run(now(), id);
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/wallet/requests' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'طلبات المحفظة بيشوفها المسؤول بس.' });
+    const url = new URL(req.url, 'http://local');
+    const status = url.searchParams.get('status') || 'pending';
+    const rows = await prep(`
+      SELECT r.*, u.name AS user_name FROM wallet_requests r JOIN users u ON u.id = r.user_id
+      WHERE r.status = ? ORDER BY r.id DESC LIMIT 100
+    `).all(status);
+    return json(res, 200, { requests: rows.map(requestView) });
+  }
+
+  const walletReqMatch = pathname.match(/^\/api\/admin\/wallet\/requests\/(\d+)$/);
+  if (walletReqMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'طلبات المحفظة بيقررها المسؤول بس.' });
+    const body = await readBody(req);
+    const action = body.action === 'approve' ? 'approve' : body.action === 'reject' ? 'reject' : null;
+    if (!action) return json(res, 400, { error: 'اختار موافقة أو رفض.' });
+    const note = String(body.note || '').trim().slice(0, 200);
+    const id = Number(walletReqMatch[1]);
+    try {
+      const result = await withTx(async (client) => {
+        const locked = await client.query('SELECT * FROM wallet_requests WHERE id = $1 FOR UPDATE', [id]);
+        const reqRow = locked.rows[0];
+        if (!reqRow) throw new Error('NOT_FOUND');
+        if (reqRow.status !== 'pending') throw new Error('DECIDED');
+        if (action === 'reject') {
+          await client.query("UPDATE wallet_requests SET status = 'rejected', note = $1, decided_by = $2, decided_at = $3 WHERE id = $4", [note || null, user.id, now(), id]);
+          return { status: 'rejected' };
+        }
+        const amount = money2(reqRow.amount);
+        if (reqRow.kind === 'deposit') {
+          await postEntry(client, { userId: reqRow.user_id, currency: reqRow.currency, amount, kind: 'deposit', ref: `طلب #${reqRow.id}`, memo: `إيداع ${reqRow.method === 'binance' ? 'Binance' : 'فودافون كاش'}${reqRow.reference ? ` — ${reqRow.reference}` : ''}`, actorId: user.id });
+        } else {
+          await postEntry(client, { userId: reqRow.user_id, currency: reqRow.currency, amount: -amount, kind: 'withdrawal', ref: `طلب #${reqRow.id}`, memo: `سحب ${reqRow.method === 'binance' ? 'Binance' : 'فودافون كاش'}${note ? ` — ${note}` : ''}`, actorId: user.id });
+        }
+        await client.query("UPDATE wallet_requests SET status = 'approved', note = $1, decided_by = $2, decided_at = $3 WHERE id = $4", [note || null, user.id, now(), id]);
+        return { status: 'approved' };
+      });
+      return json(res, 200, result);
+    } catch (error) {
+      const msg = String(error && error.message);
+      if (msg === 'INSUFFICIENT') return json(res, 400, { error: 'رصيد الحساب مش كافي للسحب ده.' });
+      if (msg === 'NOT_FOUND') return json(res, 404, { error: 'الطلب مش موجود.' });
+      if (msg === 'DECIDED') return json(res, 400, { error: 'الطلب ده اتقرر خلاص.' });
+      throw error;
+    }
+  }
+
+  if (pathname === '/api/admin/wallet/totals' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'أرقام المحفظة للمسؤول بس.' });
+    const out = {};
+    for (const c of CURRENCIES) {
+      const held = await one('SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries WHERE currency = ? AND user_id <> ?', [c, HOLDING_ID]);
+      const holding = await one('SELECT COALESCE(-SUM(amount),0) AS v FROM wallet_entries WHERE currency = ? AND user_id = ?', [c, HOLDING_ID]);
+      const comm = await one("SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries WHERE currency = ? AND kind = 'commission'", [c]);
+      const dep = await one("SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries WHERE currency = ? AND kind = 'deposit'", [c]);
+      const wd = await one("SELECT COALESCE(-SUM(amount),0) AS v FROM wallet_entries WHERE currency = ? AND kind = 'withdrawal'", [c]);
+      const accounts = await one('SELECT COUNT(DISTINCT user_id) AS n FROM wallet_entries WHERE currency = ? AND user_id <> ?', [c, HOLDING_ID]);
+      const pending = await one("SELECT COUNT(*) AS n FROM wallet_requests WHERE status = 'pending' AND currency = ?", [c]);
+      out[c] = {
+        held: money2(held.v), holding: money2(holding.v), commission: money2(comm.v),
+        deposits: money2(dep.v), withdrawals: money2(wd.v),
+        accounts: Number(accounts.n), pending: Number(pending.n),
+      };
+    }
+    const ledgerSum = await one('SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries');
+    return json(res, 200, { totals: out, ledgerSum: money2(ledgerSum.v) });
+  }
+
+  const walletUserMatch = pathname.match(/^\/api\/admin\/wallet\/users\/(\d+)$/);
+  if (walletUserMatch && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'دفاتر المحافظ للمسؤول بس.' });
+    const targetId = Number(walletUserMatch[1]);
+    const target = await prep('SELECT id, name FROM users WHERE id = ?').get(targetId);
+    if (!target) return json(res, 404, { error: 'الحساب مش موجود.' });
+    const balances = {};
+    for (const c of CURRENCIES) balances[c] = await walletBalance(targetId, c);
+    const entries = await prep('SELECT id, currency, amount, kind, ref, memo, balance_after, created_at FROM wallet_entries WHERE user_id = ? ORDER BY id DESC LIMIT 200').all(targetId);
+    return json(res, 200, { user: { id: target.id, name: target.name }, balances, entries: entries.map(entryView) });
+  }
+
+  if (pathname === '/api/admin/wallet/correction' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'التصحيح بيعمله المسؤول بس.' });
+    const body = await readBody(req);
+    const targetId = Number(body.userId);
+    const currency = String(body.currency || '').toUpperCase();
+    const amount = money2(body.amount);
+    const memo = String(body.memo || '').trim().slice(0, 300);
+    if (!targetId) return json(res, 400, { error: 'اختار الحساب.' });
+    if (!CURRENCIES.includes(currency)) return json(res, 400, { error: 'اختار العملة.' });
+    if (!amount) return json(res, 400, { error: 'اكتب مبلغ التصحيح.' });
+    if (memo.length < 6) return json(res, 400, { error: 'اكتب سبب التصحيح (6 حروف على الأقل).' });
+    try {
+      const balance = await withTx((client) => postEntry(client, { userId: targetId, currency, amount, kind: 'correction', ref: null, memo, actorId: user.id }));
+      return json(res, 200, { ok: true, balance });
+    } catch (error) {
+      if (String(error && error.message) === 'INSUFFICIENT') return json(res, 400, { error: 'التصحيح ده هيخلي الرصيد بالسالب، مش مسموح.' });
+      throw error;
+    }
+  }
+
+  if (pathname === '/api/admin/wallet/verify' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'المراجعة للمسؤول بس.' });
+    const rows = await all('SELECT user_id, currency, amount, balance_after, id FROM wallet_entries ORDER BY user_id, currency, id');
+    const running = new Map();
+    const problems = [];
+    for (const r of rows) {
+      const key = `${r.user_id}:${r.currency}`;
+      const next = money2((running.get(key) || 0) + Number(r.amount));
+      if (money2(r.balance_after) !== next) problems.push({ entryId: r.id, userId: r.user_id, currency: r.currency, expected: next, stored: money2(r.balance_after) });
+      if (r.user_id !== HOLDING_ID && next < 0) problems.push({ entryId: r.id, userId: r.user_id, currency: r.currency, negative: next });
+      running.set(key, next);
+    }
+    const holding = {};
+    for (const c of CURRENCIES) holding[c] = money2(running.get(`${HOLDING_ID}:${c}`) || 0);
+    // الإيداع والسحب والتصحيح بيدخلوا/بيخرجوا فلوس من النظام، فالميزان المطلوب صفر
+    // هو مجموع الحركات الداخلية بس (حجز، تسليم، صافي بايع، عمولة، إرجاع).
+    const INTERNAL = ['order_payment', 'order_holding', 'order_release', 'seller_payout', 'commission', 'order_refund', 'refund'];
+    const internalSum = money2(rows.filter((r) => INTERNAL.includes(r.kind)).reduce((acc, r) => acc + Number(r.amount), 0));
+    return json(res, 200, { ok: problems.length === 0 && internalSum === 0, problems, holding, internalSum, entries: rows.length });
+  }
+
   if (pathname === '/api/support' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const isAdmin = user.role === 'middle';
@@ -2226,7 +2440,7 @@ async function servePublicPage(req, res, pathname) {
       SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?
     `).get(id);
     if (!row) {
-      return send(404, pageShell({ title: 'الإعلان مش موجود · Sro Market', description: 'الإعلان ده اتشال أو خلص.', image: `${base}/icon-512.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الإعلان مش موجود</h1><p>يمكن صاحبه مسحه أو خلص السلك.</p><a class="cta" href="/">شوف السوق</a></div>' })) || true;
+      return send(404, pageShell({ title: 'الإعلان مش موجود · Sro Market', description: 'الإعلان ده اتشال أو خلص.', image: `${base}/og.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الإعلان مش موجود</h1><p>يمكن صاحبه مسحه أو خلص السلك.</p><a class="cta" href="/">شوف السوق</a></div>' })) || true;
     }
     const unit = row.unit_price == null || !row.unit_price ? Math.round((row.price / row.amount) * 1000) : row.unit_price;
     const unitUsd = row.unit_price_usd == null || !Number(row.unit_price_usd) ? null : Number(row.unit_price_usd);
@@ -2251,14 +2465,14 @@ async function servePublicPage(req, res, pathname) {
       <div style="margin-top:8px">${copyBtn}</div>
       <a class="ghost" href="/market">شوف باقي السوق</a>
     </div>${copyScript}`;
-    return send(200, pageShell({ title, description, image: `${base}/icon-512.png`, url: `${base}/ad/${row.id}`, body })) || true;
+    return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/ad/${row.id}`, body })) || true;
   }
 
   if (userMatch) {
     const raw = decodeURIComponent(userMatch[1]).trim();
     const owner = await prep('SELECT id, name, created_at, role, deleted_at FROM users WHERE lower(name) = lower(?)').get(raw);
     if (!owner || owner.deleted_at) {
-      return send(404, pageShell({ title: 'الحساب مش موجود · Sro Market', description: 'الحساب ده مش موجود.', image: `${base}/icon-512.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الحساب مش موجود</h1><a class="cta" href="/">شوف السوق</a></div>' })) || true;
+      return send(404, pageShell({ title: 'الحساب مش موجود · Sro Market', description: 'الحساب ده مش موجود.', image: `${base}/og.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الحساب مش موجود</h1><a class="cta" href="/">شوف السوق</a></div>' })) || true;
     }
     const offers = await prep('SELECT * FROM offers WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(owner.id);
     const deals = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'done'").get(owner.id)).n);
@@ -2290,7 +2504,7 @@ async function servePublicPage(req, res, pathname) {
     </div>
     <h2>إعلاناته</h2>
     <div class="card">${list}</div>${copyScript}`;
-    return send(200, pageShell({ title, description, image: `${base}/icon-512.png`, url: `${base}/u/${encodeURIComponent(owner.name)}`, body })) || true;
+    return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/u/${encodeURIComponent(owner.name)}`, body })) || true;
   }
 
   const receiptMatch = pathname.match(/^\/r\/([A-Za-z0-9\-]+)\/?$/);
@@ -2305,7 +2519,7 @@ async function servePublicPage(req, res, pathname) {
       WHERE upper(o.code) = ?
     `).get(code);
     if (!row) {
-      return send(404, pageShell({ title: 'الإيصال مش موجود · Sro Market', description: 'مفيش أوردر بالكود ده.', image: `${base}/icon-512.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الإيصال مش موجود</h1><p>اتأكد من كود الأوردر.</p><a class="cta" href="/market">شوف السوق</a></div>' })) || true;
+      return send(404, pageShell({ title: 'الإيصال مش موجود · Sro Market', description: 'مفيش أوردر بالكود ده.', image: `${base}/og.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الإيصال مش موجود</h1><p>اتأكد من كود الأوردر.</p><a class="cta" href="/market">شوف السوق</a></div>' })) || true;
     }
     const cur = row.currency || 'EGP';
     const fee = Math.round((Number(row.price) * Number(row.fee_pct)) / 100);
@@ -2330,7 +2544,7 @@ async function servePublicPage(req, res, pathname) {
       <div style="margin-top:10px">${copyBtn}</div>
       <a class="cta" href="/">افتح التطبيق</a>
     </div>${copyScript}`;
-    return send(200, pageShell({ title, description, image: `${base}/icon-512.png`, url: `${base}/r/${encodeURIComponent(row.code)}`, body })) || true;
+    return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/r/${encodeURIComponent(row.code)}`, body })) || true;
   }
 
   if (pathname === '/market' || pathname === '/market/') {
@@ -2376,7 +2590,7 @@ async function servePublicPage(req, res, pathname) {
     return send(200, pageShell({
       title: 'سوق السلك · Sro Market',
       description: 'أفضل أسعار السلك في سيرفرات Silkroad مع وساطة مضمونة.',
-      image: `${base}/icon-512.png`,
+      image: `${base}/og.png`,
       url: `${base}/market`,
       body,
     })) || true;
