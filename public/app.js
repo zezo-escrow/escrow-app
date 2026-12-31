@@ -24,6 +24,8 @@ const state = {
   renameServer: null,
   adminUsers: [],
   stats: null,
+  favorites: [],
+  favoriteIds: [],
   warnFor: null,
   deleteFor: null,
   noteFor: null,
@@ -923,6 +925,7 @@ function menuView() {
     <div class="rows">
       ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
+      ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
       ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
       ${state.me?.role === 'middle' ? menuRow('admindisputes', 'doc', 'النزاعات', 'أوردرات موقوفة لحد ما تحلها') : ''}
@@ -1190,6 +1193,35 @@ function reportView() {
     </div>`;
 }
 
+function favoritesView() {
+  const list = state.favorites || [];
+  return `${header()}<h2>المفضلة</h2>
+    <p class="muted">الإعلانات اللي حفظتها بسعرها الحالي، عشان ترجعلها من غير ما تلف في السوق.</p>
+    ${list.length
+      ? `<div class="listings">${list.map((offer) => `${listingCard(offer)}<div class="actions"><button class="btn small ghost" data-fav-remove="${offer.id}">شيل من المفضلة</button></div>`).join('')}</div>`
+      : '<p class="muted">لسه مفيش حاجة في المفضلة. افتح أي إعلان واضغط "احفظ في المفضلة".</p>'}`;
+}
+
+async function loadFavorites() {
+  if (!state.me) { state.favorites = []; state.favoriteIds = []; return; }
+  try {
+    const res = await api('/api/favorites');
+    state.favorites = res.favorites || [];
+    state.favoriteIds = res.ids || [];
+  } catch { state.favorites = []; state.favoriteIds = []; }
+}
+
+async function toggleFavorite(offerId) {
+  try {
+    const res = await api('/api/favorites', { method: 'POST', body: { offerId: Number(offerId) } });
+    await loadFavorites();
+    toast(res.saved ? 'اتحفظ في المفضلة.' : 'اتشال من المفضلة.');
+    render();
+  } catch (e) {
+    toast(e.message || 'مش قادرين نحفظ دلوقتي.');
+  }
+}
+
 function adminReportsView() {
   const list = state.adminReports || [];
   const open = list.filter((r) => r.status === 'open').length;
@@ -1276,7 +1308,10 @@ function offerView() {
       <div><dt>نزل</dt><dd>${esc(timeAgo(offer.createdAt))}</dd></div>
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
-    <div class="actions"><button class="btn ghost" data-share-ad="${offer.id}">شارك الإعلان بلينك</button></div>
+    <div class="actions">
+      <button class="btn ghost" data-share-ad="${offer.id}">شارك الإعلان بلينك</button>
+      ${state.me && !mine ? `<button class="btn ghost" data-fav-toggle="${offer.id}">${(state.favoriteIds || []).includes(offer.id) ? '★ في المفضلة' : '☆ احفظ في المفضلة'}</button>` : ''}
+    </div>
     ${mine ? '' : `<div class="actions"><button class="btn ghost" data-report-offer="${offer.id}">بلّغ عن الإعلان</button></div>`}
     ${mine
       ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${silk(available)}، والأصل ${silk(offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
@@ -1634,7 +1669,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites'];
 
 function render() {
   applyChrome();
@@ -1656,6 +1691,7 @@ function render() {
     adminstats: adminStatsView,
     adminreports: adminReportsView,
     admindisputes: adminDisputesView,
+    favorites: favoritesView,
     report: reportView,
     terms: termsView,
     agreement: agreementView,
@@ -1907,6 +1943,7 @@ async function boot() {
   await loadAll().catch(() => {});
   await loadRequests();
   await loadAlerts();
+  await loadFavorites().catch(() => {});
   if (await openFromLink()) return;
   render();
   setInterval(async () => {
@@ -1938,6 +1975,7 @@ function go(view) {
   if (view === 'adminstats') loadAdminStats().then(render).catch(() => render());
   if (view === 'adminreports') loadAdminReports().then(render).catch(() => render());
   if (view === 'admindisputes') loadAdminDisputes().then(render).catch(() => render());
+  if (view === 'favorites') loadFavorites().then(render).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
@@ -2217,6 +2255,14 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.favToggle) {
+    toggleFavorite(target.dataset.favToggle);
+    return;
+  }
+  if (target.dataset.favRemove) {
+    toggleFavorite(target.dataset.favRemove);
     return;
   }
   if (target.dataset.openDispute) {
