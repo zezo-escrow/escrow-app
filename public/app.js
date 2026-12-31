@@ -947,13 +947,12 @@ function menuView() {
       </span>
       <span class="row-chevron">‹</span>
     </button>
-    <div class="tiles">
-      <button class="tile" data-go="myorders">${menuIcon('doc')}<span>طلباتي${open ? ` · ${open}` : ''}</span></button>
+    <div class="tiles square">
+      <button class="tile" data-go="myorders">${menuIcon('doc')}<span>طلباتي${open ? ` · ${open}` : ''}</span><span class="tile-sub">أوردراتي وإعلاناتي</span></button>
+      <button class="tile" data-go="settings">${menuIcon('gear')}<span>الإعدادات</span><span class="tile-sub">العمولة ${state.feePct} بالميّة</span></button>
     </div>
     <div class="rows">
-      ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
-      ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
       ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminsuggestions', 'star', 'المقترحات', 'أفكار المستخدمين للتطبيق') : ''}
       ${state.me?.role === 'middle' ? menuRow('admindisputes', 'doc', 'النزاعات', 'أوردرات موقوفة لحد ما تحلها') : ''}
