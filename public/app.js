@@ -1024,6 +1024,13 @@ function settingsView() {
       <div class="fact-line"><span>الحالة</span><b>${state.notifOn ? 'شغالة' : 'مقفولة'}</b></div>
       <div class="actions"><button class="btn primary" data-enable-notif="1">${state.notifOn ? 'الإشعارات شغالة' : 'شغّل الإشعارات'}</button></div>
     </section>
+    ${state.me?.email ? `<section class="info-card">
+      <h3 class="info-title">تنبيهات الإيميل</h3>
+      <p class="info-note">هنبعتلك إيميل لما يوصلك طلب جديد، ولما حالة أوردراتك تتغير، ولما يتفتح نزاع على أوردر ليك.</p>
+      <div class="fact-line"><span>الإيميل</span><b dir="ltr">${esc(state.me.email)}</b></div>
+      <div class="fact-line"><span>الحالة</span><b>${state.me.emailAlerts === false ? 'مقفولة' : 'شغالة'}</b></div>
+      <div class="actions"><button class="btn ${state.me.emailAlerts === false ? 'primary' : ''}" data-toggle-email-alerts="1">${state.me.emailAlerts === false ? 'شغّل تنبيهات الإيميل' : 'اقفل تنبيهات الإيميل'}</button></div>
+    </section>` : ''}
     <section class="info-card">
       <h3 class="info-title">عمولة الوسيط</h3>
       ${middle
@@ -2440,6 +2447,18 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.enableNotif) {
     enableNotifications();
+    return;
+  }
+  if (target.dataset.toggleEmailAlerts) {
+    const next = !(state.me && state.me.emailAlerts);
+    try {
+      const { user } = await api('/api/prefs', { method: 'POST', body: { emailAlerts: next } });
+      state.me = { ...state.me, ...user };
+      toast(next ? 'تنبيهات الإيميل شغالة.' : 'تنبيهات الإيميل مقفولة.');
+    } catch (error) {
+      toast(error.message || 'حصل خطأ، جرب تاني.');
+    }
+    render();
     return;
   }
   if (target.dataset.favToggle) {
