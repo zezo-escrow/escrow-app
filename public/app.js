@@ -26,6 +26,8 @@ const state = {
   stats: null,
   favorites: [],
   favoriteIds: [],
+  notifOn: false,
+  seenStatus: {},
   warnFor: null,
   deleteFor: null,
   noteFor: null,
@@ -1006,6 +1008,12 @@ function settingsView() {
       </div>
     </section>
     <section class="info-card">
+      <h3 class="info-title">إشعارات الموبايل</h3>
+      <p class="info-note">لما تشغّلها، هتوصلك إشعارات على الموبايل عن طلبات جديدة، أوردرات مستنية وساطتك، وتغيير حالة أوردراتك، طول ما التطبيق شغال في الخلفية.</p>
+      <div class="fact-line"><span>الحالة</span><b>${state.notifOn ? 'شغالة' : 'مقفولة'}</b></div>
+      <div class="actions"><button class="btn primary" data-enable-notif="1">${state.notifOn ? 'الإشعارات شغالة' : 'شغّل الإشعارات'}</button></div>
+    </section>
+    <section class="info-card">
       <h3 class="info-title">عمولة الوسيط</h3>
       ${middle
         ? `<div class="field"><label for="fee">عمولة الوسيط، بالميّة</label><input id="fee" inputmode="numeric" value="${state.feePct}" /></div>
@@ -1878,10 +1886,63 @@ async function loadAlerts() {
   }
   try {
     const res = await api('/api/alerts');
-    state.alerts = { pending: res.pending || 0, orders: res.orders || [], requests: res.requests || 0 };
+    const next = { pending: res.pending || 0, orders: res.orders || [], requests: res.requests || 0, notices: res.notices || 0, lastNotice: res.lastNotice || null };
+    const prev = state.alerts || {};
+    if (state.notifOn && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      if (next.requests > (prev.requests || 0)) notifyUser('طلب أوردر جديد', 'فيه حد عايز يفتح أوردر على إعلانك. افتح التطبيق تشوف التفاصيل.');
+      if (next.pending > (prev.pending || 0)) notifyUser('أوردر مستني وساطتك', 'فيه أوردر جديد محتاج تدخل الوسيط.');
+      if (next.notices > (prev.notices || 0) && next.lastNotice) notifyUser('رسالة من المسؤول', next.lastNotice);
+    }
+    state.alerts = next;
   } catch {
     state.alerts = { pending: 0, orders: [], requests: 0 };
   }
+}
+
+function notifyUser(title, body) {
+  try {
+    const n = new Notification(title, { body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'sromarket' });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch {}
+}
+
+function trackOrderStatuses() {
+  if (!state.me || !Array.isArray(state.orders)) return;
+  const key = 'sm.status.' + state.me.id;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key) || '{}'); } catch {}
+  const changes = [];
+  for (const o of state.orders) {
+    const before = saved[o.id];
+    if (before && before !== o.status) changes.push({ code: o.code, from: before, to: o.status });
+    saved[o.id] = o.status;
+  }
+  try { localStorage.setItem(key, JSON.stringify(saved)); } catch {}
+  if (state.notifOn && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    for (const c of changes.slice(0, 3)) {
+      notifyUser(`أوردر ${c.code}`, `الحالة بقت: ${STATUS_LABEL[c.to] || c.to}`);
+    }
+  }
+}
+
+async function enableNotifications() {
+  if (typeof Notification === 'undefined') { toast('المتصفح ده مش بيدعم الإشعارات.'); return; }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      state.notifOn = true;
+      try { localStorage.setItem('sm.notif', '1'); } catch {}
+      notifyUser('الإشعارات شغالة', 'هنبلغك هنا لما يحصل جديد على أوردراتك.');
+      toast('الإشعارات شغالة.');
+    } else {
+      state.notifOn = false;
+      try { localStorage.setItem('sm.notif', '0'); } catch {}
+      toast('المتصفح رفض الإشعارات. تقدر تسمح بيها من إعدادات الموقع.');
+    }
+  } catch {
+    toast('مش قادرين نشغل الإشعارات.');
+  }
+  render();
 }
 
 async function loadAll() {
@@ -1961,12 +2022,16 @@ async function boot() {
   await loadRequests();
   await loadAlerts();
   await loadFavorites().catch(() => {});
+  try { state.notifOn = localStorage.getItem('sm.notif') === '1'; } catch {}
+  if (state.notifOn && typeof Notification !== 'undefined' && Notification.permission !== 'granted') state.notifOn = false;
+  trackOrderStatuses();
   if (await openFromLink()) return;
   render();
   setInterval(async () => {
     if (!state.me) return;
     const before = state.alerts.pending;
     await loadAlerts();
+    trackOrderStatuses();
     if (state.alerts.pending !== before && (state.view === 'home' || state.view === 'menu' || state.view === 'myorders')) render();
   }, 30000);
 }
@@ -2272,6 +2337,10 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.enableNotif) {
+    enableNotifications();
     return;
   }
   if (target.dataset.favToggle) {
