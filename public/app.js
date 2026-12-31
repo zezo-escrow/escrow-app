@@ -1009,6 +1009,11 @@ function settingsView() {
       <div class="fact-line"><span>الحالة</span><b>${state.me.emailAlerts === false ? 'مقفولة' : 'شغالة'}</b></div>
       <div class="actions"><button class="btn ${state.me.emailAlerts === false ? 'primary' : ''}" data-toggle-email-alerts="1">${state.me.emailAlerts === false ? 'شغّل تنبيهات الإيميل' : 'اقفل تنبيهات الإيميل'}</button></div>
     </section>` : ''}
+    <section class="info-card">
+      <h3 class="info-title">تحديث التطبيق</h3>
+      <p class="info-note">التطبيق بيتأكد من نفسه لو فيه إصدار أحدث وينزّله ويطلب منك تأكيد التركيب. مفيش لينكات تتنزّل بإيدك.</p>
+      <div class="actions"><button class="btn" data-check-update="1">اتأكد من التحديث</button></div>
+    </section>
     ${middle ? `<section class="info-card">
       <h3 class="info-title">أرقام المحفظة</h3>
       <p class="info-note">الأرقام دي اللي المستخدم بيحوّل عليها في طلب الإيداع.</p>
@@ -2740,6 +2745,14 @@ app.addEventListener('click', async (event) => {
   if (target.dataset.walletPay) {
     state.payFromWallet = target.dataset.walletPay === '1';
     render();
+    return;
+  }
+  if (target.dataset.checkUpdate) {
+    if (window.SroUpdate && typeof window.SroUpdate.checkUpdate === 'function') {
+      window.SroUpdate.checkUpdate();
+    } else {
+      toast('انت بتستخدم نسخة الويب، ودي بتتحدّث لوحدها على طول.');
+    }
     return;
   }
   if (target.dataset.reviews) {
