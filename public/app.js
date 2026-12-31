@@ -934,6 +934,9 @@ function menuView() {
       ${state.me?.role === 'middle' ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
+      ${menuRow('faq', 'help', 'الأسئلة الشائعة', 'أهم 10 أسئلة عن الصفقة')}
+      ${menuRow('stats', 'doc', 'أرقام السوق', 'تداول وعمولات وإعلانات')}
+      ${menuRow('about', 'star', 'عن التطبيق', 'الإصدار والعمولة والتواصل')}
       ${menuRow('privacy', 'doc', 'سياسة الخصوصية', 'بياناتك ومين بيشوفها')}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
@@ -1336,6 +1339,7 @@ function offerView() {
       ${(offer.payments || []).includes('vodafone') || !(offer.payments || []).length ? `<div><dt>سعر الـ1k (جنيه)</dt><dd>${moneyIn(unitOf(offer), 'EGP')}</dd></div>` : ''}
       ${(offer.payments || []).includes('binance') ? `<div><dt>سعر الـ1k (دولار)</dt><dd>${moneyIn(offer.unitPriceUsd || 0, 'USD')}</dd></div>` : ''}
       <div><dt>صاحب الإعلان</dt><dd><a class="linklike" href="/u/${encodeURIComponent(offer.seller || '')}">${esc(offer.seller)}</a></dd></div>
+      <div><dt>تقييماته</dt><dd><button class="linklike" data-reviews="${offer.ownerId}" data-reviews-name="${esc(offer.seller || '')}">شوف تقييمات البايع</button></dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>التواصل</dt><dd>${offer.contactHidden ? 'بيظهر بعد موافقة صاحب الإعلان' : esc(offer.contact || '—')}</dd></div>
       ${offer.payout ? `<div><dt>بيانات الاستلام</dt><dd>${[
@@ -1798,7 +1802,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices', 'myads', 'track', 'privacy'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices', 'myads', 'track', 'privacy', 'faq', 'stats', 'about', 'reviews'];
 
 
 /* ===================== المحفظة ===================== */
@@ -2126,6 +2130,94 @@ function privacyView() {
   `;
 }
 
+/* ===================== صفحات: أسئلة، أرقام، عن التطبيق، تقييمات ===================== */
+async function loadMarketStats() {
+  try { state.marketStats = await api('/api/market/stats'); } catch { state.marketStats = null; }
+}
+
+async function loadReviews(userId) {
+  try { state.reviews = await api('/api/users/' + userId + '/reviews'); } catch { state.reviews = null; }
+}
+
+const FAQ = [
+  ['إزاي الوساطة بتمشي؟', 'البايع ينزل إعلان، المشتري يفتح أوردر ويستنى موافقة البايع. بعد الموافقة الوسيط يستلم السلك، المشتري يحوّل الفلوس، الوسيط يسلّم السلك للشاري والفلوس للبايع ناقص العمولة.'],
+  ['العمولة كام ومين بيدفعها؟', 'العمولة 5% من قيمة الأوردر، بتتخصم من صافي البايع. يعني لو بعت بـ1,000 ج.م، البايع يستلم 950 والوسيط 50.'],
+  ['أنا مش مسجل، أقدر أشتري؟', 'تقدر تشوف السوق والإعلانات وتتابع أوردر بكود من غير تسجيل. عشان تفتح أوردر أو تنزل إعلان لازم حساب.'],
+  ['إزاي أضمن إن الوسيط مش هياخد الفلوس ويهرب؟', 'الوسيط مسؤول عن الصفقة واسمه ظاهر في كل أوردر، وكل حركة فلوس مسجلة في دفتر مش بيتعدل. أي خلاف بيتفتح عليه نزاع والمسؤول لازم يحله.'],
+  ['لو حصلت مشكلة في أوردر؟', 'من شاشة الأوردر اضغط "فيه مشكلة". الأوردر بيتوقف فورًا، والمسؤول يراجعه ويقرر: يكمّل أو يرجّع الفلوس.'],
+  ['المحفظة إيه؟ وإزاي أحط فلوس؟', 'محفظة جوه التطبيق بالجنيه والدولار. تطلب إيداع، تحوّل على فودافون كاش أو Binance، المسؤول يأكد فيدخل الرصيد. وتسحب بنفس الطريقة.'],
+  ['الرصيد بيتحسب إزاي؟', 'كل حركة في المحفظة مسجلة لوحدها بمبلغها وسببها والرصيد بعدها. مفيش حد — لا المسؤول ولا إحنا — يقدر يعدّل رقم في الدفتر.'],
+  ['السلك بيتسلّم إزاي؟', 'السلك بيتسلّم جوه اللعبة عن طريق الوسيط، والطرفين بيتفقوا على مكان التسليم في شات الأوردر.'],
+  ['ممكن ألغي أوردر؟', 'قبل ما السلك يتحجز، صاحب الإعلان أو المشتري يقدروا يلغوا. بعد حجز السلك، الوسيط بس اللي يلغي.'],
+  ['إزاي أتواصل معاكم؟', 'من "المساعدة والدعم" جوه القائمة، أو من "اقترح" لو عندك فكرة للتطبيق.'],
+];
+
+function faqView() {
+  return `${header()}
+    <h2>الأسئلة الشائعة</h2>
+    <p class="muted">أهم اللي بيسأل عنه الناس قبل أول صفقة.</p>
+    ${FAQ.map(([q, a], i) => `<section class="info-card">
+      <h3 class="info-title">${i + 1}. ${q}</h3>
+      <p class="info-note">${a}</p>
+    </section>`).join('')}
+  `;
+}
+
+function statsView() {
+  const s = state.marketStats;
+  if (!s) return `${header()}<p class="muted">جاري التحميل…</p>`;
+  return `${header()}
+    <h2>أرقام السوق</h2>
+    <p class="muted">أرقام حقيقية من الأوردرات اللي خلصت، مش تقديرات.</p>
+    <div class="stats">
+      <div class="stat"><span class="n">${s.orders}</span><span class="l">أوردر خلص</span></div>
+      <div class="stat"><span class="n">${Number(s.silkTraded).toLocaleString('en-US')}</span><span class="l">سلك اتداول</span></div>
+      <div class="stat"><span class="n">${s.liveAds}</span><span class="l">إعلان متاح</span></div>
+    </div>
+    <section class="info-card">
+      <div class="fact-line"><span>تداول بالجنيه</span><b dir="ltr">${moneyIn(s.volumeEGP, 'EGP')}</b></div>
+      <div class="fact-line"><span>تداول بالدولار</span><b dir="ltr">${moneyIn(s.volumeUSD, 'USD')}</b></div>
+      <div class="fact-line"><span>عمولات الوسيط</span><b dir="ltr">${moneyIn(s.commissionEGP, 'EGP')}</b></div>
+      <div class="fact-line"><span>حسابات</span><b>${s.accounts}</b></div>
+      <div class="fact-line"><span>سيرفرات عليها إعلانات</span><b>${s.servers}</b></div>
+      <div class="fact-line"><span>تقييمات</span><b>${s.ratings}${s.ratingAvg ? ` · ${s.ratingAvg} من 5` : ''}</b></div>
+    </section>
+  `;
+}
+
+function aboutView() {
+  return `${header()}
+    <h2>عن التطبيق</h2>
+    <div class="card static facts-card">
+      <div class="fact-line"><span>الاسم</span><b>SRO MARKET</b></div>
+      <div class="fact-line"><span>الإصدار</span><b dir="ltr">1.0.0</b></div>
+      <div class="fact-line"><span>التخصص</span><b>وساطة سلك سلك رود</b></div>
+      <div class="fact-line"><span>العمولة</span><b>${state.feePct}% من صافي البايع</b></div>
+    </div>
+    <p class="info-note">SRO MARKET تطبيق وساطة بين لاعبي سيرفرات سلك رود الخاصة: السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا، وكل حركة مسجلة.</p>
+    <div class="rows">
+      ${menuRow('faq', 'help', 'الأسئلة الشائعة', 'أهم 10 أسئلة عن الصفقة')}
+      ${menuRow('privacy', 'doc', 'سياسة الخصوصية', 'بياناتك ومين بيشوفها')}
+      ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة')}
+      ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
+    </div>
+  `;
+}
+
+function reviewsView() {
+  const r = state.reviews;
+  if (!r) return `${header()}<p class="muted">جاري التحميل…</p>`;
+  return `${header()}
+    <h2>تقييمات ${esc(state.reviewsName || 'الحساب')}</h2>
+    <p class="muted">${r.count ? `${r.count} تقييم · متوسط ${r.avg} من 5` : 'مفيش تقييمات لسه.'}</p>
+    ${(r.reviews || []).map((x) => `<section class="info-card">
+      <h3 class="info-title">${'★'.repeat(Math.max(0, Math.min(5, x.stars)))}${'☆'.repeat(5 - Math.max(0, Math.min(5, x.stars)))}</h3>
+      ${x.comment ? `<p class="info-note">${esc(x.comment)}</p>` : '<p class="info-note muted">من غير تعليق</p>'}
+      <div class="fact-line"><span>${esc(x.rater)}${x.code ? ` · <bdi>${esc(x.code)}</bdi>` : ''}</span><b>${dayOf(x.createdAt)}</b></div>
+    </section>`).join('')}
+  `;
+}
+
 function render() {
   applyChrome();
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
@@ -2165,6 +2257,10 @@ function render() {
     myads: myAdsView,
     track: trackView,
     privacy: privacyView,
+    faq: faqView,
+    stats: statsView,
+    about: aboutView,
+    reviews: reviewsView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
@@ -2501,6 +2597,7 @@ function go(view) {
   if (view === 'wallet') loadWallet().then(render).catch(() => render());
   if (view === 'offer') loadWallet().then(render).catch(() => render());
   if (view === 'settings') loadWallet().then(render).catch(() => render());
+  if (view === 'stats') loadMarketStats().then(render).catch(() => render());
   if (view === 'adminwallet') loadAdminWallet().then(render).catch(() => render());
   if (view === 'adminledger') loadUserLedger().then(render).catch(() => render());
   if (view === 'notices') loadNotices().then(() => { markNoticesRead(); render(); }).catch(() => render());
@@ -2642,6 +2739,13 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.walletPay) {
     state.payFromWallet = target.dataset.walletPay === '1';
+    render();
+    return;
+  }
+  if (target.dataset.reviews) {
+    state.reviews = null;
+    state.reviewsName = target.dataset.reviewsName || '';
+    await loadReviews(Number(target.dataset.reviews));
     render();
     return;
   }
