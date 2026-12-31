@@ -1623,12 +1623,19 @@ async function handleApi(req, res, pathname) {
     const fee = Number(body.feePct);
     if (!Number.isFinite(fee) || fee < 1 || fee > 50) return json(res, 400, { error: 'العمولة لازم تكون من 1 لـ50.' });
     await setSetting('fee_pct', fee);
+    if (body.walletVodafone != null) await setSetting('wallet_vodafone', String(body.walletVodafone).trim().slice(0, 40));
+    if (body.walletBinance != null) await setSetting('wallet_binance', String(body.walletBinance).trim().slice(0, 80));
     const rate = body.usdEgp == null ? null : Number(body.usdEgp);
     if (rate != null) {
       if (!Number.isFinite(rate) || rate < 1 || rate > 1000) return json(res, 400, { error: 'سعر الدولار لازم يكون بين 1 و1000 جنيه.' });
       await setSetting('usd_egp', Math.round(rate));
     }
-    return json(res, 200, { feePct: fee, usdEgp: Number(await getSetting('usd_egp', '50')) });
+    return json(res, 200, {
+      feePct: fee,
+      usdEgp: Number(await getSetting('usd_egp', '50')),
+      walletVodafone: await getSetting('wallet_vodafone', ''),
+      walletBinance: await getSetting('wallet_binance', ''),
+    });
   }
 
   // ================= المحفظة =================
