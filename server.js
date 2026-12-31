@@ -1922,6 +1922,12 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/privacy' && method === 'GET') {
+    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
+    const body = `<div class="card">${PRIVACY_BODY}</div><a class="ghost" href="/">رجوع للتطبيق</a>`;
+    return send(200, pageShell({ title: 'سياسة الخصوصية · Sro Market', description: 'إيه البيانات اللي بنحفظها في Sro Market، ومين بيشوفها، وإزاي تحذف حسابك.', image: `${base}/og.png`, url: `${base}/privacy`, body })) || true;
+  }
+
   if (pathname === '/api/track' && method === 'GET') {
     const code = String(new URL(req.url, 'http://x').searchParams.get('code') || '').trim().toUpperCase();
     if (!/^ZM-[A-Z0-9]{4}$/.test(code)) return json(res, 400, { error: 'اكتب كود الأوردر زي ZM-AB12.' });
@@ -2422,6 +2428,21 @@ function siteBase(req) {
   return `https://${host}`;
 }
 
+const PRIVACY_BODY = `<h1>الخصوصية في Sro Market</h1>
+<h1>Sro Market تطبيق وساطة بين لاعبي سيرفرات سلك رود: البايع والمشتري بيتفقوا، والوسيط بيحفظ السلك والفلوس لحد ما الطرفين يخلصوا. الصفحة دي بتقول بالظبط إيه البيانات اللي بنحفظها وإيه اللي بيظهر لمين.</h1>
+<h2>إيه اللي بنحفظه</h2>
+<ul><li>الاسم اللي بتسجل بيه، والإيميل، ورقم الموبايل لو كتبته.</li><li>صورة الحساب لو رفعتها.</li><li>الإعلانات: السيرفر، الكمية، السعر، ورقم الاستلام اللي بتكتبه للدفع.</li><li>الأوردرات: الأطراف، الكمية، السعر، حالة الأوردر، والرسايل اللي بتتبعت جوه الأوردر.</li><li>المحفظة: كل حركة فلوس، مبلغها، سببها، والرصيد بعدها. الدفتر ده ملحق فقط ومفيش حد يقدر يعدّل فيه.</li><li>التقييمات اللي بتديها بعد ما الأوردر يخلص.</li></ul>
+<h2>مين بيشوف إيه</h2>
+<ul><li>السوق والإعلانات: الكل بيشوف السيرفر والكمية والسعر والاسم وصورة الإعلان. رقم الاستلام وبيانات التواصل بتظهر للوسيط المسؤول ولصاحب الإعلان بس.</li><li>الأوردر: أطرافه التلاتة بس (البايع والمشتري والوسيط) بيشوفوا تفاصيله وشاته.</li><li>المحفظة: رصيدك وحركاتك بتظهر ليك وللمسؤول المسؤول عن المحفظة بس.</li><li>بيانات الدخول (الباسورد) بتتخزن مشفرة، ومحدش يقدر يقراها.</li></ul>
+<h2>مينفعش نعمل إيه</h2>
+<ul><li>مفيش بيع لبياناتك ولا مشاركتها مع أي طرف تالت لأغراض تسويق.</li><li>مفيش تتبع لموقعك ولا قراءة لجهات الاتصال.</li></ul>
+<h2>حذف حسابك</h2>
+<ul><li>تقدر تحذف حسابك من جوه التطبيق من الإعدادات، أو تطلب من المسؤول من صفحة المساعدة. الحذف بيشيل حسابك وإعلاناتك، وبيمنع الدخول عليه تاني، وبيتصفّى اللي ليه علاقة بيه في الأوردرات المفتوحة مع المسؤول الأول.</li></ul>
+<h2>مدة الحفظ</h2>
+<ul><li>بيانات الأوردرات والمحفظة بتتحفظ بعد إغلاق الحساب للأرشيف المحاسبي، من غير ما تظهر لأي مستخدم.</li></ul>
+<h2>التواصل</h2>
+<ul><li>أي سؤال عن بياناتك: من صفحة المساعدة والدعم جوه التطبيق.</li></ul>`;
+
 function pageShell({ title, description, image, url, body }) {
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head>
@@ -2462,6 +2483,8 @@ function pageShell({ title, description, image, url, body }) {
   .thumb { width:100%; max-height:280px; object-fit:cover; border-radius:12px; margin-bottom:12px; }
   .chip { display:inline-block; font-size:12px; padding:3px 10px; border-radius:999px; border:1px solid var(--hairline); color:var(--ink-2); margin-inline-end:6px; }
   .empty { text-align:center; padding:26px 10px; color:var(--ink-2); font-size:14px; }
+  ul { margin:6px 0 10px; padding-inline-start:20px; }
+  li { color:var(--ink-2); font-size:14px; line-height:1.8; margin-bottom:4px; }
   .foot { text-align:center; font-size:12px; color:var(--ink-2); margin-top:18px; }
 </style>
 </head><body><div class="wrap">
