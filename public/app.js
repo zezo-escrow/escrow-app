@@ -934,6 +934,7 @@ function menuView() {
       ${state.me?.role === 'middle' ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
+      ${menuRow('privacy', 'doc', 'سياسة الخصوصية', 'بياناتك ومين بيشوفها')}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
       ${menuRow('suggest', 'star', 'اقترح', 'عندك فكرة؟ ابعتها للمسؤول')}
@@ -1788,7 +1789,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices', 'myads', 'track'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices', 'myads', 'track', 'privacy'];
 
 
 /* ===================== المحفظة ===================== */
@@ -2100,6 +2101,22 @@ function trackView() {
   `;
 }
 
+function privacyView() {
+  return `${header()}
+    <h2>سياسة الخصوصية</h2>
+    <p class="muted">إيه البيانات اللي بنحفظها، ومين بيشوف إيه، وإزاي تحذف حسابك.</p>
+    <div class="card static facts-card">
+      <div class="fact-line"><span>الاسم والإيميل والموبايل</span><b>للدخول والتواصل بس</b></div>
+      <div class="fact-line"><span>رقم الاستلام</span><b>للوسيط وصاحب الإعلان بس</b></div>
+      <div class="fact-line"><span>الأوردر والشات</span><b>لأطراف الأوردر بس</b></div>
+      <div class="fact-line"><span>المحفظة</span><b>ليك وللمسؤول بس</b></div>
+      <div class="fact-line"><span>الباسورد</span><b>مشفر، محدش يقراه</b></div>
+    </div>
+    <p class="info-note">مفيش بيع بيانات ولا مشاركة مع طرف تالت لأغراض تسويق، ومفيش تتبع موقع.</p>
+    <div class="actions"><a class="btn primary" href="/privacy" target="_blank" rel="noopener">افتح الصفحة الكاملة</a></div>
+  `;
+}
+
 function render() {
   applyChrome();
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
@@ -2138,6 +2155,7 @@ function render() {
     notices: noticesView,
     myads: myAdsView,
     track: trackView,
+    privacy: privacyView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
