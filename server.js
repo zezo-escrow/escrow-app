@@ -795,12 +795,12 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/me' && method === 'GET') {
     const notices = user
-      ? await prep('SELECT id, body, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
+      ? await prep('SELECT id, kind, body, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
       : [];
     return json(res, 200, {
       user,
       feePct: Number(await getSetting('fee_pct', '5')),
-      notices: notices.map((n) => ({ id: n.id, body: n.body, createdAt: n.created_at, readAt: n.read_at })),
+      notices: notices.map((n) => ({ id: n.id, kind: n.kind, body: n.body, createdAt: n.created_at, readAt: n.read_at })),
     });
   }
 
