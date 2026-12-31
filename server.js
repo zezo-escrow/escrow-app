@@ -137,6 +137,19 @@ CREATE TABLE IF NOT EXISTS app_handoffs (
   created_at TEXT NOT NULL,
   used INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS reports (
+  id SERIAL PRIMARY KEY,
+  reporter_id INTEGER NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  outcome TEXT,
+  handled_by INTEGER,
+  handled_at TEXT,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notices (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -1298,6 +1311,67 @@ async function handleApi(req, res, pathname) {
     const id = Number(body.id || 0);
     if (id) await prep('UPDATE notices SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL').run(now(), id, user.id);
     else await prep('UPDATE notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(now(), user.id);
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/reports' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const type = body.targetType === 'user' ? 'user' : 'offer';
+    const targetId = Number(body.targetId || 0);
+    const reason = String(body.reason || '').trim().slice(0, 60);
+    const note = String(body.note || '').trim().slice(0, 400);
+    const REASONS = ['سعر وهمي', 'نصّاب أو احتيال', 'كلام غير مناسب', 'إعلان مكرر', 'حاجة تانية'];
+    if (!REASONS.includes(reason)) return json(res, 400, { error: 'اختار سبب البلاغ الأول.' });
+    if (!targetId) return json(res, 400, { error: 'مش عارفين نبلّغ عن إيه.' });
+    if (type === 'offer') {
+      const off = await prep('SELECT user_id FROM offers WHERE id = ?').get(targetId);
+      if (!off) return json(res, 404, { error: 'الإعلان ده مش موجود.' });
+      if (off.user_id === user.id) return json(res, 400, { error: 'ده إعلانك انت، مش هينفع تبلّغ عنه.' });
+    } else {
+      const target = await prep('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').get(targetId);
+      if (!target) return json(res, 404, { error: 'الحساب ده مش موجود.' });
+      if (target.id === user.id) return json(res, 400, { error: 'مش هينفع تبلّغ عن نفسك.' });
+    }
+    const dupe = await prep("SELECT id FROM reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? AND status = 'open'").get(user.id, type, targetId);
+    if (dupe) return json(res, 200, { ok: true, duplicate: true });
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const today = Number((await prep('SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ? AND created_at >= ?').get(user.id, since)).n);
+    if (today >= 5) return json(res, 429, { error: 'وصلت حد البلاغات المسموح في اليوم (5). لو الموضوع مستعجل كلّم المسؤول من المساعدة والدعم.', limit: true });
+    await prep('INSERT INTO reports(reporter_id, target_type, target_id, reason, note, status, created_at) VALUES(?,?,?,?,?,?,?)')
+      .run(user.id, type, targetId, reason, note, 'open', now());
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/reports' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'البلاغات بيشوفها الوسيط المسؤول بس.' });
+    const rows = await prep(`
+      SELECT r.*, u.name AS reporter_name,
+             (SELECT of.server FROM offers of WHERE r.target_type = 'offer' AND of.id = r.target_id) AS offer_server,
+             (SELECT tu.name FROM users tu WHERE r.target_type = 'user' AND tu.id = r.target_id) AS target_user_name
+      FROM reports r LEFT JOIN users u ON u.id = r.reporter_id
+      ORDER BY CASE WHEN r.status = 'open' THEN 0 ELSE 1 END, r.id DESC LIMIT 100
+    `).all();
+    return json(res, 200, {
+      reports: rows.map((r) => ({
+        id: r.id, type: r.target_type, targetId: r.target_id, reason: r.reason, note: r.note || '',
+        status: r.status, outcome: r.outcome || null, createdAt: r.created_at,
+        reporter: r.reporter_name || '—', target: r.offer_server || r.target_user_name || null,
+      })),
+    });
+  }
+
+  const reportCloseMatch = pathname.match(/^\/api\/admin\/reports\/(\d+)$/);
+  if (reportCloseMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'البلاغات بيقفلها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const outcome = body.outcome === 'dismiss' ? 'dismiss' : 'handled';
+    const row = await prep('SELECT id FROM reports WHERE id = ?').get(Number(reportCloseMatch[1]));
+    if (!row) return json(res, 404, { error: 'البلاغ مش موجود.' });
+    await prep('UPDATE reports SET status = ?, outcome = ?, handled_by = ?, handled_at = ? WHERE id = ?')
+      .run('closed', outcome, user.id, now(), row.id);
     return json(res, 200, { ok: true });
   }
 
