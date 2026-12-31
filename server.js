@@ -137,6 +137,19 @@ CREATE TABLE IF NOT EXISTS app_handoffs (
   created_at TEXT NOT NULL,
   used INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS disputes (
+  id SERIAL PRIMARY KEY,
+  order_id INTEGER NOT NULL,
+  opened_by INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  details TEXT,
+  previous_status TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  resolution TEXT,
+  resolved_by INTEGER,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ratings (
   id SERIAL PRIMARY KEY,
   order_id INTEGER NOT NULL,
@@ -1162,9 +1175,11 @@ async function handleApi(req, res, pathname) {
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     if (row.middle_id === user.id && !row.middle_seen) await prep('UPDATE orders SET middle_seen = 1 WHERE id = ?').run(row.id);
     const rates = await prep('SELECT rater_id, ratee_id, stars, comment, created_at FROM ratings WHERE order_id = ?').all(row.id);
+    const dispute = await prep("SELECT id, reason, details, status, created_at FROM disputes WHERE order_id = ? AND status = 'open' ORDER BY id DESC").get(row.id);
     return json(res, 200, {
       order: orderView(row, user),
       ratings: rates.map((r) => ({ raterId: r.rater_id, rateeId: r.ratee_id, stars: Number(r.stars), comment: r.comment || '', createdAt: r.created_at })),
+      dispute: dispute ? { id: dispute.id, reason: dispute.reason, details: dispute.details || '', createdAt: dispute.created_at } : null,
     });
   }
 
@@ -1195,6 +1210,75 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { count: Number(row.n || 0), avg: row.avg == null ? null : Math.round(Number(row.avg) * 10) / 10 });
   }
 
+  const disputeMatch = pathname.match(/^\/api\/orders\/(\d+)\/dispute$/);
+  if (disputeMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const reason = String(body.reason || '').trim().slice(0, 60);
+    const details = String(body.details || '').trim().slice(0, 600);
+    const REASONS = ['السلك مش وصل', 'الفلوس مش وصلت', 'الطرف التاني مش بيرد', 'الكمية أو السعر مش زي الاتفاق', 'حاجة تانية'];
+    if (!REASONS.includes(reason)) return json(res, 400, { error: 'اختار سبب النزاع.' });
+    const row = await prep('SELECT * FROM orders WHERE id = ?').get(Number(disputeMatch[1]));
+    if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
+    const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id) || user.role === 'middle';
+    if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
+    if (row.status === 'done' || row.status === 'canceled') return json(res, 400, { error: 'الأوردر ده اتقفل، مش ينفع يتفتح عليه نزاع.' });
+    if (row.status === 'disputed') return json(res, 400, { error: 'فيه نزاع مفتوح على الأوردر ده بالفعل.' });
+    await prep('INSERT INTO disputes(order_id, opened_by, reason, details, previous_status, status, created_at) VALUES(?,?,?,?,?,?,?)')
+      .run(row.id, user.id, reason, details, row.status, 'open', now());
+    await prep("UPDATE orders SET status = 'disputed' WHERE id = ?").run(row.id);
+    const others = [row.seller_id, row.buyer_id, row.middle_id].filter((id) => id !== user.id);
+    for (const id of others) {
+      await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)')
+        .run(id, 'warn', `اتفتح نزاع على أوردر ${row.code} بسبب: ${reason}. المسؤول هيراجعه.`, now());
+    }
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/disputes' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'النزاعات بيشوفها الوسيط المسؤول بس.' });
+    const rows = await prep(`
+      SELECT d.*, o.code, o.server, o.amount, o.price, o.currency, u.name AS opener_name
+      FROM disputes d JOIN orders o ON o.id = d.order_id LEFT JOIN users u ON u.id = d.opened_by
+      ORDER BY CASE WHEN d.status = 'open' THEN 0 ELSE 1 END, d.id DESC LIMIT 100
+    `).all();
+    return json(res, 200, {
+      disputes: rows.map((r) => ({
+        id: r.id, orderId: r.order_id, code: r.code, server: r.server, amount: r.amount,
+        price: Number(r.price), currency: r.currency || 'EGP', reason: r.reason, details: r.details || '',
+        status: r.status, resolution: r.resolution || null, previousStatus: r.previous_status,
+        opener: r.opener_name || '—', createdAt: r.created_at,
+      })),
+    });
+  }
+
+  const disputeResolveMatch = pathname.match(/^\/api\/admin\/disputes\/(\d+)$/);
+  if (disputeResolveMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'النزاعات بيحلها الوسيط المسؤول بس.' });
+    const body = await readBody(req);
+    const action = body.action === 'cancel' ? 'cancel' : 'resume';
+    const note = String(body.note || '').trim().slice(0, 400);
+    const d = await prep('SELECT * FROM disputes WHERE id = ?').get(Number(disputeResolveMatch[1]));
+    if (!d) return json(res, 404, { error: 'النزاع مش موجود.' });
+    if (d.status !== 'open') return json(res, 400, { error: 'النزاع ده اتقفل خلاص.' });
+    const order = await prep('SELECT * FROM orders WHERE id = ?').get(d.order_id);
+    if (!order) return json(res, 404, { error: 'الأوردر مش موجود.' });
+    const nextStatus = action === 'cancel' ? 'canceled' : d.previous_status;
+    await prep('UPDATE orders SET status = ? WHERE id = ?').run(nextStatus, order.id);
+    if (action === 'cancel') {
+      await prep('UPDATE offers SET remaining = LEAST(amount, COALESCE(remaining, amount) + ?) WHERE id = ?').run(order.amount, order.offer_id);
+    }
+    await prep('UPDATE disputes SET status = ?, resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ?')
+      .run(action === 'cancel' ? 'canceled' : 'resolved', note || (action === 'cancel' ? 'اتلغى الأوردر' : 'الأوردر رجع زي ما كان'), user.id, now(), d.id);
+    for (const id of [order.seller_id, order.buyer_id, order.middle_id]) {
+      await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)')
+        .run(id, action === 'cancel' ? 'warn' : 'info', `نزاع أوردر ${order.code} اتحل: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.`, now());
+    }
+    return json(res, 200, { ok: true, orderStatus: nextStatus });
+  }
+
   const takeMatch = pathname.match(/^\/api\/orders\/(\d+)\/take$/);
   if (takeMatch && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
@@ -1216,6 +1300,7 @@ async function handleApi(req, res, pathname) {
     const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id) || user.role === 'middle';
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     const isMiddle = user.role === 'middle';
+    if (row.status === 'disputed') return json(res, 400, { error: 'الأوردر فيه نزاع مفتوح. المسؤول لازم يحله الأول.' });
     if (target === 'canceled') {
       if (row.status === 'done') return json(res, 400, { error: 'الأوردر خلص، مش ينفع يتلغي.' });
       if (!isMiddle && row.status !== 'requested') return json(res, 400, { error: 'بعد حجز السلك، الوسيط بس اللي يلغي.' });
