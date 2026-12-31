@@ -461,6 +461,9 @@ button.btn.danger:hover { background: #241a1a; }
   color: var(--ink); font: inherit; font-weight: 700; cursor: pointer;
 }
 .tile svg { width: 24px; height: 24px; color: var(--teal); }
+.tiles.square .tile { aspect-ratio: 1 / 1; max-height: 156px; justify-content: center; padding: 14px 10px; gap: 6px; }
+.tiles.square .tile span { font-size: 14px; }
+.tiles.square .tile .tile-sub { font-size: 11px; font-weight: 600; color: var(--ink-2); }
 .rows { background: var(--card); border: 1px solid var(--hairline); border-radius: var(--radius); overflow: hidden; margin-bottom: 12px; }
 .row-item {
   display: flex; align-items: center; gap: 12px; width: 100%;
