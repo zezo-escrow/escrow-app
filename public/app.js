@@ -247,23 +247,7 @@ function header() {
   return `<header class="topbar">
     ${left}
     <span class="brand" aria-label="Sro Market">
-      <svg class="brand-mark" width="26" height="26" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <defs>
-          <linearGradient id="smGold" x1="0.1" y1="0" x2="0.9" y2="1">
-            <stop offset="0" stop-color="#fbeab8"/><stop offset=".45" stop-color="#e5b95f"/><stop offset="1" stop-color="#a97a24"/>
-          </linearGradient>
-          <mask id="smMoon">
-            <rect x="0" y="0" width="48" height="48" fill="#000"/>
-            <circle cx="23.6" cy="17" r="10.6" fill="#fff"/>
-            <circle cx="29.2" cy="14.2" r="9.7" fill="#000"/>
-          </mask>
-        </defs>
-        <rect x="1.5" y="1.5" width="45" height="45" rx="12.5" fill="#0f1318" stroke="url(#smGold)" stroke-width="1.7"/>
-        <rect x="4.2" y="4.2" width="39.6" height="39.6" rx="10" fill="none" stroke="url(#smGold)" stroke-width=".5" opacity=".35"/>
-        <g mask="url(#smMoon)"><circle cx="23.6" cy="17" r="10.6" fill="url(#smGold)"/></g>
-        <path d="M12.6 40.4c3.6-3.2 4-6.2 7.4-8.2 3.2-1.9 6.4-1.4 9.4-3.6" fill="none" stroke="url(#smGold)" stroke-width="3.3" stroke-linecap="round"/>
-        <circle cx="12.6" cy="40.4" r="2.5" fill="#f4514a"/>
-      </svg>
+      <img class="brand-mark" src="/logo-mark.png" width="26" height="26" alt="" />
       <span class="brand-word"><b>SRO</b><i>MARKET</i></span>
     </span>
     <div class="who">
@@ -285,23 +269,7 @@ function authView() {
   const google = state.googleClientId;
   return `<div class="auth">
     <div class="auth-brand" aria-label="Sro Market">
-      <svg class="brand-mark" width="26" height="26" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <defs>
-          <linearGradient id="smGold" x1="0.1" y1="0" x2="0.9" y2="1">
-            <stop offset="0" stop-color="#fbeab8"/><stop offset=".45" stop-color="#e5b95f"/><stop offset="1" stop-color="#a97a24"/>
-          </linearGradient>
-          <mask id="smMoon">
-            <rect x="0" y="0" width="48" height="48" fill="#000"/>
-            <circle cx="23.6" cy="17" r="10.6" fill="#fff"/>
-            <circle cx="29.2" cy="14.2" r="9.7" fill="#000"/>
-          </mask>
-        </defs>
-        <rect x="1.5" y="1.5" width="45" height="45" rx="12.5" fill="#0f1318" stroke="url(#smGold)" stroke-width="1.7"/>
-        <rect x="4.2" y="4.2" width="39.6" height="39.6" rx="10" fill="none" stroke="url(#smGold)" stroke-width=".5" opacity=".35"/>
-        <g mask="url(#smMoon)"><circle cx="23.6" cy="17" r="10.6" fill="url(#smGold)"/></g>
-        <path d="M12.6 40.4c3.6-3.2 4-6.2 7.4-8.2 3.2-1.9 6.4-1.4 9.4-3.6" fill="none" stroke="url(#smGold)" stroke-width="3.3" stroke-linecap="round"/>
-        <circle cx="12.6" cy="40.4" r="2.5" fill="#f4514a"/>
-      </svg>
+      <img class="brand-mark" src="/logo-mark.png" width="26" height="26" alt="" />
       <span class="brand-word"><b>SRO</b><i>MARKET</i></span>
     </div>
     <p class="muted" style="text-align:center">سجل حسابك عشان تنشر إعلانك، وتتابع معاملاتك، وتكلم البايع والمشتري والوسيط في نفس الأوردر.</p>
