@@ -946,12 +946,14 @@ function menuView() {
       ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
       ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
+      ${state.me?.role === 'middle' ? menuRow('adminsuggestions', 'star', 'المقترحات', 'أفكار المستخدمين للتطبيق') : ''}
       ${state.me?.role === 'middle' ? menuRow('admindisputes', 'doc', 'النزاعات', 'أوردرات موقوفة لحد ما تحلها') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
       ${menuRow('support', 'help', 'المساعدة والدعم', 'شات مع المسؤول')}
+      ${menuRow('suggest', 'star', 'اقترح', 'عندك فكرة؟ ابعتها للمسؤول')}
     </div>
   `;
 }
@@ -1025,6 +1027,11 @@ function settingsView() {
       <h3 class="info-title">أرقام التطبيق</h3>
       <p class="info-note">التداول والعمولات ومتوسط وقت التسليم، وتنزيل كل الأوردرات.</p>
       <div class="actions"><button class="btn" data-go="adminstats">افتح الأرقام</button></div>
+    </section>
+    <section class="info-card">
+      <h3 class="info-title">المقترحات</h3>
+      <p class="info-note">أفكار وملاحظات المستخدمين عن التطبيق.</p>
+      <div class="actions"><button class="btn" data-go="adminsuggestions">شوف المقترحات</button></div>
     </section>
     <section class="info-card">
       <h3 class="info-title">النزاعات</h3>
@@ -1560,6 +1567,78 @@ function disputeBlock(order) {
   return `<div class="actions"><button class="btn ghost" data-open-dispute="1">افتح نزاع على الأوردر</button></div>`;
 }
 
+function suggestView() {
+  if (!state.me) return `${header()}<p class="muted">سجل دخول عشان تبعت مقترح.</p>`;
+  return `${header()}
+    <h2>اقترح</h2>
+    <p class="muted">عندك فكرة أو حاجة مضايقاك في التطبيق؟ اكتبها هنا وبتوصل للمسؤول على طول. مش شرط تكون عارف تحلها، اكتب اللي شايفه وبس.</p>
+    <div class="field"><label for="suggestBody">مقترحك</label><textarea id="suggestBody" maxlength="600" rows="5" placeholder="مثال: عايز أعرف مين أنزل إعلان قبل كده على نفس السيرفر">${esc(state.suggestBody || '')}</textarea></div>
+    ${state.suggestError ? `<p class="error">${esc(state.suggestError)}</p>` : ''}
+    <div class="actions"><button class="btn primary" data-send-suggest="1">ابعت المقترح</button></div>
+    <p class="info-note">الحد 5 مقترحات في اليوم، والمقترح بيوصل للمسؤول بس.</p>`;
+}
+
+function adminSuggestionsView() {
+  const list = state.adminSuggestions || [];
+  const open = list.filter((x) => x.status === 'open').length;
+  if (!list.length) return `${header()}<h2>المقترحات</h2><p class="muted">مفيش مقترحات لسه.</p>`;
+  const rows = list.map((x) => `<div class="acct-row">
+      <div class="acct-head">
+        <span class="avatar small">${esc((x.user || '?').charAt(0))}</span>
+        <div class="acct-main">
+          <b>${esc(x.user)}</b>
+          <span class="muted">${esc(timeAgo(x.createdAt))}${x.page ? ` · من صفحة ${esc(x.page)}` : ''}</span>
+        </div>
+      </div>
+      <p class="acct-note">${esc(x.body)}</p>
+      ${x.status === 'open'
+        ? `<div class="admin-inline-actions">
+             <button class="btn small primary" data-close-suggest="${x.id}" data-outcome="done">اتعمل</button>
+             <button class="btn small ghost" data-close-suggest="${x.id}" data-outcome="dismiss">مش وقته</button>
+           </div>`
+        : `<p class="muted">${x.outcome === 'dismiss' ? 'اتأجل' : 'اتعمل'}</p>`}
+    </div>`).join('');
+  return `${header()}<h2>المقترحات${open ? ` · ${open} جديد` : ''}</h2>
+    <p class="muted">كل اللي المستخدمين بيقترحوه. "اتعمل" و"مش وقته" بيقفلوا المقترح ويفضلوا في السجل.</p>
+    ${rows}`;
+}
+
+async function loadAdminSuggestions() {
+  if (!state.me || state.me.role !== 'middle') { state.adminSuggestions = []; return; }
+  try {
+    const res = await api('/api/admin/suggestions');
+    state.adminSuggestions = res.suggestions || [];
+  } catch { state.adminSuggestions = []; }
+}
+
+async function sendSuggestion() {
+  const box = document.getElementById('suggestBody');
+  const text = box ? box.value.trim() : '';
+  if (text.length < 5) { state.suggestError = 'اكتب المقترح في سطرين على الأقل.'; state.suggestBody = text; render(); return; }
+  try {
+    await api('/api/suggestions', { method: 'POST', body: { body: text, page: state.view } });
+    state.suggestBody = '';
+    state.suggestError = '';
+    toast('وصل مقترحك للمسؤول، شكرًا.');
+    go('menu');
+  } catch (e) {
+    state.suggestError = e.message || 'المقترح مروحش، جرب تاني.';
+    state.suggestBody = text;
+    render();
+  }
+}
+
+async function closeSuggestion(id, outcome) {
+  try {
+    await api('/api/admin/suggestions/' + id, { method: 'POST', body: { outcome } });
+    await loadAdminSuggestions();
+    toast(outcome === 'dismiss' ? 'المقترح اتأجل.' : 'المقترح اتقفل كمنفّذ.');
+    render();
+  } catch (e) {
+    toast(e.message || 'مش قادرين نقفل المقترح.');
+  }
+}
+
 function adminDisputesView() {
   const list = state.adminDisputes || [];
   const open = list.filter((d) => d.status === 'open').length;
@@ -1694,7 +1773,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions'];
 
 function render() {
   applyChrome();
@@ -1717,6 +1796,8 @@ function render() {
     adminreports: adminReportsView,
     admindisputes: adminDisputesView,
     favorites: favoritesView,
+    suggest: suggestView,
+    adminsuggestions: adminSuggestionsView,
     report: reportView,
     terms: termsView,
     agreement: agreementView,
@@ -2058,6 +2139,7 @@ function go(view) {
   if (view === 'adminreports') loadAdminReports().then(render).catch(() => render());
   if (view === 'admindisputes') loadAdminDisputes().then(render).catch(() => render());
   if (view === 'favorites') loadFavorites().then(render).catch(() => render());
+  if (view === 'adminsuggestions') loadAdminSuggestions().then(render).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
@@ -2337,6 +2419,14 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.sendSuggest) {
+    sendSuggestion();
+    return;
+  }
+  if (target.dataset.closeSuggest) {
+    closeSuggestion(Number(target.dataset.closeSuggest), target.dataset.outcome);
     return;
   }
   if (target.dataset.enableNotif) {
