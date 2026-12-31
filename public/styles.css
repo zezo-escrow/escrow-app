@@ -382,6 +382,16 @@ button.btn:disabled { opacity: 0.5; cursor: default; }
 .alert-text { flex: 1; }
 .alert-cta { color: var(--teal); font-weight: 700; font-size: 13px; }
 .tab { position: relative; }
+.iconbtn .tab-badge { top: -3px; inset-inline-end: -3px; }
+.pull-ind {
+  position: fixed; top: 6px; left: 50%; transform: translateX(-50%);
+  width: 34px; height: 34px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--card); border: 1px solid var(--hairline); color: var(--ink);
+  opacity: 0; pointer-events: none; z-index: 40; transition: opacity .15s ease;
+}
+.pull-ind.on { opacity: 1; }
+.pull-ind svg { width: 18px; height: 18px; }
 .tab-badge {
   position: absolute; top: 2px; inset-inline-end: 22%;
   min-width: 16px; height: 16px; padding: 0 4px;
@@ -458,6 +468,7 @@ button.btn.danger:hover { background: #241a1a; }
   width: 40px; height: 40px; border-radius: 50%;
   background: var(--card); border: 1px solid var(--hairline); color: var(--ink);
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  position: relative;
 }
 .iconbtn svg { width: 19px; height: 19px; }
 
