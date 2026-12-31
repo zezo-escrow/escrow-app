@@ -191,6 +191,13 @@ CREATE TABLE IF NOT EXISTS reports (
   handled_at TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS device_tokens (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  user_agent TEXT
+);
 CREATE TABLE IF NOT EXISTS notices (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
@@ -230,6 +237,11 @@ async function initDb() {
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS from_wallet INTEGER DEFAULT 0');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS wallet_funded INTEGER DEFAULT 0');
   await pool.query('ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS from_wallet INTEGER DEFAULT 0');
+  await pool.query("ALTER TABLE offers ADD COLUMN IF NOT EXISTS item TEXT NOT NULL DEFAULT 'silk'");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS item TEXT NOT NULL DEFAULT 'silk'");
+  await pool.query("ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS item TEXT NOT NULL DEFAULT 'silk'");
+  await pool.query('ALTER TABLE orders ALTER COLUMN price TYPE NUMERIC(14,2)');
+  await pool.query('ALTER TABLE order_requests ALTER COLUMN price TYPE NUMERIC(14,2)');
   // ===== المحفظة: دفتر حركات ملحق فقط (append-only) =====
   await pool.query(`CREATE TABLE IF NOT EXISTS wallet_entries (
     id SERIAL PRIMARY KEY,
@@ -279,6 +291,7 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_note TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS notices_user_idx ON notices (user_id)');
+  await pool.query('CREATE INDEX IF NOT EXISTS device_tokens_user_idx ON device_tokens (user_id)');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS name TEXT');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS pass_hash TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS email_codes_email_idx ON email_codes (lower(email))');
@@ -406,11 +419,26 @@ function parseCookies(req) {
 }
 
 async function currentUser(req) {
+  let userId = null;
   const token = parseCookies(req).sid;
-  if (!token) return null;
-  const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
-  if (!session) return null;
-  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, email, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(session.user_id);
+  if (token) {
+    const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
+    if (session) userId = session.user_id;
+  }
+  // تطبيق الموبايل بيسأل من غير كوكيز: توكن الجهاز بيعرّفه على الحساب.
+  if (!userId) {
+    const auth = String(req.headers.authorization || '');
+    const bearer = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+    if (bearer) {
+      const device = await prep('SELECT user_id FROM device_tokens WHERE token = ?').get(bearer);
+      if (device) {
+        userId = device.user_id;
+        try { await prep('UPDATE device_tokens SET last_used_at = ? WHERE token = ?').run(now(), bearer); } catch {}
+      }
+    }
+  }
+  if (!userId) return null;
+  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, email, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(userId);
   if (!row) return null;
   // آخر ظهور: بنحدثه مرة كل دقيقتين بالكتير عشان مانضربش الداتابيز مع كل طلب.
   try {
@@ -472,12 +500,41 @@ function serveStatic(req, res, pathname) {
   return true;
 }
 
+// الأصناف: السلك بيتقاس بالـ1k والجولد بالـ1b.
+// الكمية بتتخزن بوحدة صغيرة لكل صنف: سلك = عدد السلك، جولد = عدد المليون (100m = 100، 1b = 1000).
+const ITEM_STEP = { silk: 1000, gold: 100 };
+const ITEM_MIN = { silk: 1000, gold: 100 };
+const itemOf = (value) => (value === 'gold' ? 'gold' : 'silk');
+const itemLabel = (item) => (item === 'gold' ? 'جولد' : 'سلك');
+const unitLabel = (item) => (item === 'gold' ? 'الـ1b' : 'الـ1k');
+
+function qtyText(item, amount) {
+  const n = Number(amount) || 0;
+  if (item !== 'gold') return `${n.toLocaleString('en-US')} سلك`;
+  if (n < 1000) return `${n.toLocaleString('en-US')}m جولد`;
+  return `${(Math.round((n / 1000) * 10) / 10).toLocaleString('en-US', { maximumFractionDigits: 1 })}b جولد`;
+}
+
+async function addNotice(userId, kind, body) {
+  if (!userId) return;
+  await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)').run(userId, kind, body, now());
+}
+
+async function notifyMiddles(kind, body, exceptId) {
+  const rows = await prep("SELECT id FROM users WHERE role = 'middle' AND deleted_at IS NULL").all();
+  for (const row of rows) {
+    if (exceptId && row.id === exceptId) continue;
+    await addNotice(row.id, kind, body);
+  }
+}
+
 function offerView(row, viewer) {
   const canSeeContact = !!viewer && (viewer.role === 'middle' || row.user_id === viewer.id);
   return {
     id: row.id,
     kind: row.kind,
     server: row.server,
+    item: row.item || 'silk',
     amount: row.amount,
     price: row.price,
     contact: canSeeContact ? row.contact : null,
@@ -514,6 +571,7 @@ function orderView(row, viewer) {
     offerId: row.offer_id,
     kind: row.kind,
     server: row.server,
+    item: row.item || 'silk',
     amount: row.amount,
     price: row.price,
     feePct: row.fee_pct,
@@ -859,6 +917,15 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  if (pathname === '/api/app/device' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const token = `srd_${crypto.randomBytes(24).toString('hex')}`;
+    await prep('INSERT INTO device_tokens(token, user_id, created_at, user_agent) VALUES(?,?,?,?)')
+      .run(token, user.id, now(), String(req.headers['user-agent'] || '').slice(0, 120));
+    await prep('DELETE FROM device_tokens WHERE user_id = ? AND token NOT IN (SELECT token FROM device_tokens WHERE user_id = ? ORDER BY created_at DESC LIMIT 5)').run(user.id, user.id);
+    return json(res, 200, { token });
+  }
+
   if (pathname === '/api/agree' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     if (!user.agreedAt) await prep('UPDATE users SET agreed_at = ? WHERE id = ?').run(now(), user.id);
@@ -1132,6 +1199,7 @@ async function handleApi(req, res, pathname) {
     if (user.blockedAds) return json(res, 403, { error: 'المسؤول منعك من تنزيل إعلانات جديدة. كلّمه من صفحة المساعدة والدعم.', blockedAds: true });
     const body = await readBody(req);
     const kind = body.kind === 'buy' ? 'buy' : 'sell';
+    const item = itemOf(body.item);
     const server = String(body.server || '').trim().slice(0, 40);
     const amount = Math.round(Number(body.amount));
     const unitPriceRaw = Number(body.unitPrice == null ? body.pricePer1k : body.unitPrice);
@@ -1143,10 +1211,10 @@ async function handleApi(req, res, pathname) {
       .map((m) => String(m))
       .filter((m) => PAY_METHODS.includes(m));
     if (!payments.length) return json(res, 400, { error: 'اختار طريقة دفع واحدة على الأقل.' });
-    const dupeOffer = await prep('SELECT id FROM offers WHERE user_id = ? AND lower(server) = lower(?) AND kind = ?').get(user.id, server, kind);
+    const dupeOffer = await prep("SELECT id FROM offers WHERE user_id = ? AND lower(server) = lower(?) AND kind = ? AND COALESCE(item, 'silk') = ?").get(user.id, server, kind, item);
     if (dupeOffer) {
       return json(res, 400, {
-        error: `عندك إعلان ${kind === 'sell' ? 'بيع' : 'شراء'} على سيرفر ${server} بالفعل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء في كل سيرفر.`,
+        error: `عندك إعلان ${kind === 'sell' ? 'بيع' : 'شراء'} ${itemLabel(item)} على سيرفر ${server} بالفعل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء لكل صنف في كل سيرفر.`,
         limit: true,
       });
     }
@@ -1157,11 +1225,11 @@ async function handleApi(req, res, pathname) {
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
     if (openServers.length && !openServers.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount < 1000 || amount % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
+    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
-    if (wantsEgp && (!Number.isFinite(unitPriceRaw) || unitPriceRaw <= 0)) return json(res, 400, { error: 'اكتب سعر الـ1k بالجنيه.' });
-    if (wantsUsd && (!Number.isFinite(unitPriceUsdRaw) || unitPriceUsdRaw <= 0)) return json(res, 400, { error: 'اكتب سعر الـ1k بالدولار.' });
+    if (wantsEgp && (!Number.isFinite(unitPriceRaw) || unitPriceRaw <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالجنيه.` });
+    if (wantsUsd && (!Number.isFinite(unitPriceUsdRaw) || unitPriceUsdRaw <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالدولار.` });
     const unitPrice = wantsEgp ? Math.round(unitPriceRaw) : 0;
     const unitPriceUsd = wantsUsd ? Math.round(unitPriceUsdRaw * 100) / 100 : null;
     const price = wantsEgp ? Math.round((amount / 1000) * unitPrice) : 0;
@@ -1175,8 +1243,8 @@ async function handleApi(req, res, pathname) {
       if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
-    const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments, vodafone, binance, unit_price, unit_price_usd, price_usd) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
-      .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','),
+    const info = await prep('INSERT INTO offers(user_id, kind, item, server, amount, price, contact, note, created_at, photo, remaining, payments, vodafone, binance, unit_price, unit_price_usd, price_usd) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
+      .run(user.id, kind, item, server, amount, price, contact, note, now(), photoName, amount, payments.join(','),
         payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, unitPrice, unitPriceUsd, priceUsd);
     const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role, u.last_seen AS owner_last_seen FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
     return json(res, 200, { offer: offerView(row, user) });
@@ -1208,6 +1276,7 @@ async function handleApi(req, res, pathname) {
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
     if (row.user_id !== user.id && user.role !== 'middle') return json(res, 403, { error: 'الإعلان ده مش بتاعك.' });
     const body = await readBody(req);
+    const item = itemOf(row.item);
     const server = String(body.server == null ? row.server : body.server).trim().slice(0, 40);
     const amount = Math.round(Number(body.amount == null ? row.amount : body.amount));
     const rowUnit = row.unit_price == null ? Math.round((row.price * 1000) / row.amount) : row.unit_price;
@@ -1224,13 +1293,13 @@ async function handleApi(req, res, pathname) {
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
     if (openServers.length && !openServers.includes(server) && server !== row.server) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount < 1000 || amount % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
+    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
     const unitPrice = wantsEgp ? Math.round(unitPriceIn == null ? rowUnit : unitPriceIn) : 0;
     const unitPriceUsd = wantsUsd ? Math.round((unitPriceUsdIn == null ? (rowUnitUsd || 0) : unitPriceUsdIn) * 100) / 100 : null;
-    if (wantsEgp && (!Number.isFinite(unitPrice) || unitPrice <= 0)) return json(res, 400, { error: 'اكتب سعر الـ1k بالجنيه.' });
-    if (wantsUsd && (!Number.isFinite(unitPriceUsd) || unitPriceUsd <= 0)) return json(res, 400, { error: 'اكتب سعر الـ1k بالدولار.' });
+    if (wantsEgp && (!Number.isFinite(unitPrice) || unitPrice <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالجنيه.` });
+    if (wantsUsd && (!Number.isFinite(unitPriceUsd) || unitPriceUsd <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالدولار.` });
     const price = wantsEgp ? Math.round((amount / 1000) * unitPrice) : 0;
     const priceUsd = wantsUsd ? Math.round((amount / 1000) * unitPriceUsd * 100) / 100 : null;
     const vodafone = String(body.vodafone == null ? (row.vodafone || '') : body.vodafone).trim().slice(0, 40);
@@ -1247,8 +1316,8 @@ async function handleApi(req, res, pathname) {
       if (buffer.length > 900_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
       photoName = `data:image/${match[1]};base64,${match[2]}`;
     }
-    const clash = await prep('SELECT id FROM offers WHERE user_id = ? AND lower(server) = lower(?) AND kind = ? AND id != ?')
-      .get(row.user_id, server, row.kind, row.id);
+    const clash = await prep("SELECT id FROM offers WHERE user_id = ? AND lower(server) = lower(?) AND kind = ? AND COALESCE(item, 'silk') = ? AND id != ?")
+      .get(row.user_id, server, row.kind, item, row.id);
     if (clash) {
       return json(res, 400, {
         error: `عندك إعلان ${row.kind === 'sell' ? 'بيع' : 'شراء'} على السيرفر ده بالفعل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء في كل سيرفر.`,
@@ -1273,7 +1342,7 @@ async function handleApi(req, res, pathname) {
       JOIN users ow ON ow.id = r.owner_id
       JOIN users rq ON rq.id = r.requester_id`;
     const map = (r) => ({
-      id: r.id, offerId: r.offer_id, status: r.status, amount: r.amount, price: r.price, currency: r.currency || 'EGP',
+      id: r.id, offerId: r.offer_id, status: r.status, item: r.item || 'silk', amount: r.amount, price: r.price, currency: r.currency || 'EGP',
       createdAt: r.created_at, server: r.server, kind: r.kind, payments: r.payments ? String(r.payments).split(',') : [],
       owner: { id: r.owner_id, name: r.owner_name, photoUrl: r.owner_photo ? `/api/user-photo/${r.owner_id}` : null },
       requester: { id: r.requester_id, name: r.requester_name, photoUrl: r.requester_photo ? `/api/user-photo/${r.requester_id}` : null },
@@ -1305,7 +1374,7 @@ async function handleApi(req, res, pathname) {
     if (middle.id === offer.user_id || middle.id === request.requester_id) return json(res, 400, { error: 'الوسيط مش ينفع يكون طرف في الأوردر.' });
     const available = offer.remaining == null ? offer.amount : offer.remaining;
     if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
-    if (request.amount > available) return json(res, 400, { error: `المتاح ${available} سلك بس.` });
+    if (request.amount > available) return json(res, 400, { error: `المتاح ${qtyText(offer.item, available)} بس.` });
     const reqCurrency = request.currency || 'EGP';
     const reqMethod = reqCurrency === 'USD' ? 'binance' : 'vodafone';
     const dealPrice = request.price != null && Number(request.price) > 0
@@ -1316,13 +1385,16 @@ async function handleApi(req, res, pathname) {
     let code = makeCode();
     while (await prep('SELECT 1 FROM orders WHERE code = ?').get(code)) code = makeCode();
     await prep('UPDATE offers SET remaining = ? WHERE id = ?').run(available - request.amount, offer.id);
-    const info = await prep(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments, vodafone, binance, currency, method, from_wallet)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
-      .run(code, offer.id, offer.kind, offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod, Number(request.from_wallet || 0));
+    const info = await prep(`INSERT INTO orders(code, offer_id, kind, item, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments, vodafone, binance, currency, method, from_wallet)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
+      .run(code, offer.id, offer.kind, itemOf(offer.item), offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod, Number(request.from_wallet || 0));
     await prep("UPDATE order_requests SET status = 'accepted', order_id = ? WHERE id = ?").run(info.rows[0].id, request.id);
+    await addNotice(request.requester_id, 'order_open', `أوردرك ${code} اتفتح على ${offer.server} (${qtyText(itemOf(offer.item), request.amount)}). الوسيط ${middle.name} هيتابع الخطوات.`);
+    await addNotice(offer.user_id, 'order_open', `أوردر ${code} اتفتح على إعلانك في ${offer.server}. الوسيط ${middle.name} بدأ الخطوات.`);
+    await notifyMiddles('middle', `أوردر جديد مستني وساطتك: ${code} — ${qtyText(itemOf(offer.item), request.amount)} على ${offer.server}.`, user.id);
     const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
     void emailParty(request.requester_id, `أوردرك ${code} اتفتح`,
-      `صاحب الإعلان وافق على طلبك.\nرقم الأوردر: ${code}\nالسيرفر: ${offer.server}\nالكمية: ${request.amount.toLocaleString('en-US')} سلك\n`
+      `صاحب الإعلان وافق على طلبك.\nرقم الأوردر: ${code}\nالسيرفر: ${offer.server}\nالكمية: ${qtyText(offer.item, request.amount)}\n`
       + `القيمة: ${dealPrice} ${reqCurrency === 'USD' ? 'دولار' : 'جنيه'}\nالوسيط: ${middle.name}\n\n`
       + 'افتح التطبيق واتابع خطوات الأوردر.');
     return json(res, 200, { order: orderView(row, user), status: 'accepted' });
@@ -1331,12 +1403,16 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/alerts' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const incoming = Number((await prep("SELECT COUNT(*) AS n FROM order_requests WHERE owner_id = ? AND status = 'pending'").get(user.id)).n);
-    const unread = await prep('SELECT COUNT(*) AS n, (SELECT body FROM notices WHERE user_id = ? AND read_at IS NULL ORDER BY id DESC LIMIT 1) AS last FROM notices WHERE user_id = ? AND read_at IS NULL').get(user.id, user.id);
+    const unread = await prep('SELECT COUNT(*) AS n, (SELECT body FROM notices WHERE user_id = ? AND read_at IS NULL ORDER BY id DESC LIMIT 1) AS last, (SELECT kind FROM notices WHERE user_id = ? AND read_at IS NULL ORDER BY id DESC LIMIT 1) AS last_kind, (SELECT MAX(id) FROM notices WHERE user_id = ?) AS last_id FROM notices WHERE user_id = ? AND read_at IS NULL').get(user.id, user.id, user.id, user.id);
     const noticeCount = Number(unread.n || 0);
     const lastNotice = unread.last || null;
-    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [], requests: incoming, notices: noticeCount, lastNotice });
+    const lastNoticeKind = unread.last_kind || null;
+    const lastNoticeId = Number(unread.last_id || 0);
+    const latest = await prep('SELECT id, kind, body FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(user.id);
+    const payload = { requests: incoming, notices: noticeCount, lastNotice, lastNoticeKind, lastNoticeId, latestNotice: latest ? { id: latest.id, kind: latest.kind, body: latest.body } : null };
+    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [], ...payload });
     const rows = await prep(`${orderSelect} WHERE o.middle_id = ? AND o.middle_seen = 0 AND o.status NOT IN ('done','canceled') ORDER BY o.id DESC LIMIT 20`).all(user.id);
-    return json(res, 200, { pending: rows.length, orders: rows.map(orderView), requests: incoming, notices: noticeCount, lastNotice });
+    return json(res, 200, { pending: rows.length, orders: rows.map(orderView), ...payload });
   }
 
   if (pathname === '/api/orders' && method === 'GET') {
@@ -1359,8 +1435,11 @@ async function handleApi(req, res, pathname) {
     const available = offer.remaining == null ? offer.amount : offer.remaining;
     if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
     const wanted = body.amount == null || body.amount === '' ? available : Math.round(Number(body.amount));
-    if (!Number.isFinite(wanted) || wanted < 1000 || wanted % 1000 !== 0) return json(res, 400, { error: 'الكمية لازم تكون مضاعفات 1k.' });
-    if (wanted > available) return json(res, 400, { error: `المتاح ${available} سلك بس.` });
+    const oItem = itemOf(offer.item);
+    if (!Number.isFinite(wanted) || wanted < ITEM_MIN[oItem] || wanted % ITEM_STEP[oItem] !== 0) {
+      return json(res, 400, { error: oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m.' : 'الكمية لازم تكون مضاعفات 1k.' });
+    }
+    if (wanted > available) return json(res, 400, { error: `المتاح ${qtyText(oItem, available)} بس.` });
     const offerPayments = String(offer.payments || '').split(',').filter(Boolean);
     const method = body.method && offerPayments.includes(String(body.method)) ? String(body.method) : (offerPayments[0] || 'vodafone');
     const currency = method === 'binance' ? 'USD' : 'EGP';
@@ -1378,10 +1457,13 @@ async function handleApi(req, res, pathname) {
       const bal = await walletBalance(user.id, currency);
       if (bal < dealPrice) return json(res, 400, { error: `رصيدك في المحفظة ${bal} ${currency === 'USD' ? '$' : 'ج.م'} ومش كافي للأوردر (${dealPrice}). زوّد رصيدك أو اختار الدفع بره المحفظة.`, walletShort: true, balance: bal });
     }
-    const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency, from_wallet) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id')
-      .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency, fromWallet);
+    const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency, from_wallet, item) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
+      .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency, fromWallet, oItem);
+    const reqBody = `طلب جديد على إعلانك: ${user.name} عايز ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. افتح «أوردراتي» توافق أو ترفض.`;
+    await addNotice(offer.user_id, 'order_request', reqBody);
+    await notifyMiddles('admin_order_request', `طلب أوردر جديد: ${user.name} طلب ${qtyText(oItem, wanted)} من إعلان ${offer.server} بـ${moneyText(dealPrice, currency)}. لسه مستني موافقة صاحب الإعلان.`, user.id);
     void emailParty(offer.user_id, `طلب جديد على إعلانك — ${offer.server}`,
-      `${user.name} طلب ${wanted.toLocaleString('en-US')} سلك من إعلانك على سيرفر ${offer.server}.\n`
+      `${user.name} طلب ${qtyText(oItem, wanted)} من إعلانك على سيرفر ${offer.server}.\n`
       + `قيمة الصفقة: ${dealPrice} ${currency === 'USD' ? 'دولار (Binance)' : 'جنيه (فودافون كاش)'}.\n`
       + 'افتح التطبيق من «طلباتي» توافق أو ترفض. الأوردر مش هيتفتح غير لما توافق.');
     return json(res, 200, { request: { id: Number(info.rows[0].id), status: 'pending', amount: wanted, price: dealPrice } });
@@ -1580,7 +1662,7 @@ async function handleApi(req, res, pathname) {
     for (const id of [row.seller_id, row.buyer_id, row.middle_id].filter((x) => x !== user.id)) {
       void emailParty(id, `أوردر ${row.code}: ${STATUS_AR[target] || target}`,
         `حالة الأوردر ${row.code} بقت: ${STATUS_AR[target] || target}.\n`
-        + `السيرفر ${row.server} — ${Number(row.amount).toLocaleString('en-US')} سلك.\n\n`
+        + `السيرفر ${row.server} — ${qtyText(row.item, row.amount)}.\n\n`
         + 'افتح التطبيق تشوف التفاصيل والخطوة الجاية.');
     }
     const updated = await prep(`${orderSelect} WHERE o.id = ?`).get(row.id);
@@ -1933,7 +2015,7 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/market/stats' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     if (user.role !== 'middle') return json(res, 403, { error: 'أرقام السوق بتظهر للمسؤول بس.' });
-    const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS silk FROM orders WHERE status = 'done'");
+    const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN COALESCE(item,'silk') = 'silk' THEN amount ELSE 0 END),0) AS silk, COALESCE(SUM(CASE WHEN item = 'gold' THEN amount ELSE 0 END),0) AS gold FROM orders WHERE status = 'done'");
     const egp = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND COALESCE(currency,'EGP') = 'EGP'");
     const usd = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND currency = 'USD'");
     const ads = await one('SELECT COUNT(*) AS n FROM offers WHERE COALESCE(paused,0) = 0 AND COALESCE(remaining, amount) > 0');
@@ -1944,6 +2026,7 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, {
       orders: Number(done.n || 0),
       silkTraded: Number(done.silk || 0),
+      goldTraded: Number(done.gold || 0),
       volumeEGP: Number(egp.v || 0),
       volumeUSD: Number(usd.v || 0),
       liveAds: Number(ads.n || 0),
@@ -1982,6 +2065,7 @@ async function handleApi(req, res, pathname) {
         code: row.code,
         status: row.status,
         kind: row.kind,
+        item: row.item || 'silk',
         server: row.server,
         amount: row.amount,
         price: Number(row.price),
@@ -2601,10 +2685,12 @@ async function servePublicPage(req, res, pathname) {
     }
     const unit = row.unit_price == null || !row.unit_price ? Math.round((row.price / row.amount) * 1000) : row.unit_price;
     const unitUsd = row.unit_price_usd == null || !Number(row.unit_price_usd) ? null : Number(row.unit_price_usd);
-    const kindText = row.kind === 'sell' ? 'بيبيع سلك' : 'بيشتري سلك';
-    const priceText = unitUsd ? `${moneyText(unitUsd, 'USD')} للـ1k` : `${moneyText(unit, 'EGP')} للـ1k`;
-    const title = `${unitUsd ? moneyText(unitUsd, 'USD') : moneyText(unit, 'EGP')} / 1k · ${row.server} · Sro Market`;
-    const description = `${kindText} ${Number(row.amount).toLocaleString('en-US')} سلك على سيرفر ${row.server} مع وساطة مضمونة. البايع ${row.owner_name}.`;
+    const adItem = itemOf(row.item);
+    const per = adItem === 'gold' ? '1b' : '1k';
+    const kindText = row.kind === 'sell' ? `بيبيع ${itemLabel(adItem)}` : `بيشتري ${itemLabel(adItem)}`;
+    const priceText = unitUsd ? `${moneyText(unitUsd, 'USD')} للـ${per}` : `${moneyText(unit, 'EGP')} للـ${per}`;
+    const title = `${unitUsd ? moneyText(unitUsd, 'USD') : moneyText(unit, 'EGP')} / ${per} · ${row.server} · Sro Market`;
+    const description = `${kindText} ${qtyText(adItem, row.amount)} على سيرفر ${row.server} مع وساطة مضمونة. البايع ${row.owner_name}.`;
     const deals = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'done'").get(row.user_id)).n);
     const feePct = Number(await getSetting('fee_pct', '5'));
     const pays = String(row.payments || '').split(',').filter(Boolean).map((m) => (m === 'vodafone' ? 'فودافون كاش' : 'بينانس')).join(' · ') || '—';
@@ -2612,7 +2698,8 @@ async function servePublicPage(req, res, pathname) {
       ${row.photo ? `<img class="thumb" src="/api/photo/${row.id}" alt="" />` : ''}
       <h1>${escHtml(kindText)} · ${escHtml(row.server)}</h1>
       <div class="price"><bdi>${escHtml(priceText)}</bdi></div>
-      <p class="meta">الكمية المتاحة: <bdi>${Number(row.remaining == null ? row.amount : row.remaining).toLocaleString('en-US')}</bdi> سلك</p>
+      <div class="row"><span>الصنف</span><b>${escHtml(itemLabel(adItem))}</b></div>
+      <p class="meta">الكمية المتاحة: <bdi>${escHtml(qtyText(adItem, row.remaining == null ? row.amount : row.remaining))}</bdi></p>
       <div class="row"><span>البايع</span><b><a href="/u/${encodeURIComponent(row.owner_name)}" style="color:var(--ink)">${escHtml(row.owner_name)}</a></b></div>
       <div class="row"><span>صفقات مكتملة للبايع</span><b><bdi>${deals}</bdi></b></div>
       <div class="row"><span>طرق الدفع</span><b>${escHtml(pays)}</b></div>
@@ -2643,8 +2730,8 @@ async function servePublicPage(req, res, pathname) {
         const unit = o.unit_price == null || !o.unit_price ? Math.round((o.price / o.amount) * 1000) : o.unit_price;
         const unitUsd = o.unit_price_usd == null || !Number(o.unit_price_usd) ? null : Number(o.unit_price_usd);
         return `<a class="row" href="/ad/${o.id}" style="text-decoration:none;color:inherit">
-          <span>${escHtml(o.kind === 'sell' ? 'بيع' : 'شراء')} · ${escHtml(o.server)} · <bdi>${Number(o.remaining == null ? o.amount : o.remaining).toLocaleString('en-US')}</bdi> سلك</span>
-          <b><bdi>${unitUsd ? escHtml(moneyText(unitUsd, 'USD')) : escHtml(moneyText(unit, 'EGP'))}</bdi> للـ1k</b>
+          <span>${escHtml(o.kind === 'sell' ? 'بيع' : 'شراء')} · ${escHtml(o.server)} · <bdi>${escHtml(qtyText(o.item, o.remaining == null ? o.amount : o.remaining))}</bdi></span>
+          <b><bdi>${unitUsd ? escHtml(moneyText(unitUsd, 'USD')) : escHtml(moneyText(unit, 'EGP'))}</bdi> للـ${o.item === 'gold' ? '1b' : '1k'}</b>
         </a>`;
       }).join('')
       : '<div class="empty">مفيش إعلانات شغالة دلوقتي.</div>';
@@ -2684,13 +2771,14 @@ async function servePublicPage(req, res, pathname) {
     const doneText = row.status === 'done' ? 'تم التسليم' : 'الأوردر لسه مفتوح';
     const when = row.status === 'done' && row.done_at ? String(row.done_at).slice(0, 10) : String(row.created_at || '').slice(0, 10);
     const title = `إيصال أوردر ${row.code} · Sro Market`;
-    const description = `${Number(row.amount).toLocaleString('en-US')} سلك على ${row.server} · ${moneyText(row.price, cur)} · ${doneText}`;
+    const description = `${qtyText(row.item, row.amount)} على ${row.server} · ${moneyText(row.price, cur)} · ${doneText}`;
     const body = `<div class="card">
       <h1>إيصال أوردر</h1>
       <p class="code" style="font-size:22px;font-weight:800;letter-spacing:.08em;direction:ltr;text-align:center;margin:6px 0 12px">${escHtml(row.code)}</p>
       <div class="row"><span>الحالة</span><b style="color:${row.status === 'done' ? '#5ed37a' : 'var(--gold)'}">${escHtml(doneText)}</b></div>
       <div class="row"><span>السيرفر</span><b>${escHtml(row.server)}</b></div>
-      <div class="row"><span>الكمية</span><b><bdi>${Number(row.amount).toLocaleString('en-US')}</bdi> سلك</b></div>
+      <div class="row"><span>الصنف</span><b>${escHtml(itemLabel(row.item))}</b></div>
+      <div class="row"><span>الكمية</span><b><bdi>${escHtml(qtyText(row.item, row.amount))}</bdi></b></div>
       <div class="row"><span>السعر</span><b><bdi>${escHtml(moneyText(row.price, cur))}</bdi></b></div>
       <div class="row"><span>العمولة (${Number(row.fee_pct)}%)</span><b><bdi>${escHtml(moneyText(fee, cur))}</bdi></b></div>
       <div class="row"><span>صافي البايع</span><b><bdi>${escHtml(moneyText(net, cur))}</bdi></b></div>
@@ -2712,13 +2800,13 @@ async function servePublicPage(req, res, pathname) {
 
   if (pathname === '/market' || pathname === '/market/') {
     const perServer = await prep(`
-      SELECT server,
+      SELECT server, COALESCE(item, 'silk') AS item,
              COUNT(*) AS n,
              MIN(NULLIF(unit_price, 0)) AS best_egp,
              MIN(NULLIF(unit_price_usd, 0)) AS best_usd
       FROM offers
       WHERE COALESCE(remaining, amount) > 0
-      GROUP BY server ORDER BY COUNT(*) DESC, server ASC
+      GROUP BY server, COALESCE(item, 'silk') ORDER BY COUNT(*) DESC, server ASC
     `).all();
     const latest = await prep(`
       SELECT of.*, u.name AS owner_name FROM offers of JOIN users u ON u.id = of.user_id
@@ -2729,15 +2817,15 @@ async function servePublicPage(req, res, pathname) {
         const bits = [];
         if (r.best_egp) bits.push(`<bdi>${escHtml(moneyText(r.best_egp, 'EGP'))}</bdi>`);
         if (r.best_usd) bits.push(`<bdi>${escHtml(moneyText(r.best_usd, 'USD'))}</bdi>`);
-        return `<div class="row"><span>${escHtml(r.server)} <i style="font-style:normal;color:var(--ink-2);font-size:12px">· إعلانات: <bdi>${r.n}</bdi></i></span><b>${bits.join(' · ') || '—'} <i style="font-style:normal;color:var(--ink-2);font-size:12px">للـ1k</i></b></div>`;
+        return `<div class="row"><span>${escHtml(r.server)} <i style="font-style:normal;color:var(--ink-2);font-size:12px">· ${escHtml(itemLabel(r.item))} · إعلانات: <bdi>${r.n}</bdi></i></span><b>${bits.join(' · ') || '—'} <i style="font-style:normal;color:var(--ink-2);font-size:12px">للـ${r.item === 'gold' ? '1b' : '1k'}</i></b></div>`;
       }).join('')
       : '<div class="empty">مفيش إعلانات شغالة دلوقتي. أول ما ينزل إعلان هيظهر هنا.</div>';
     const adRows = latest.map((o) => {
       const unit = o.unit_price == null || !o.unit_price ? Math.round((o.price / o.amount) * 1000) : o.unit_price;
       const unitUsd = o.unit_price_usd == null || !Number(o.unit_price_usd) ? null : Number(o.unit_price_usd);
       return `<a class="row" href="/ad/${o.id}" style="text-decoration:none;color:inherit">
-        <span>${escHtml(o.kind === 'sell' ? 'بيع' : 'شراء')} · ${escHtml(o.server)} · ${escHtml(o.owner_name)}</span>
-        <b><bdi>${unitUsd ? escHtml(moneyText(unitUsd, 'USD')) : escHtml(moneyText(unit, 'EGP'))}</bdi> للـ1k</b>
+        <span>${escHtml(o.kind === 'sell' ? 'بيع' : 'شراء')} · ${escHtml(itemLabel(o.item))} · ${escHtml(o.server)} · ${escHtml(o.owner_name)}</span>
+        <b><bdi>${unitUsd ? escHtml(moneyText(unitUsd, 'USD')) : escHtml(moneyText(unit, 'EGP'))}</bdi> للـ${o.item === 'gold' ? '1b' : '1k'}</b>
       </a>`;
     }).join('');
     const body = `<div class="card">
@@ -2746,7 +2834,7 @@ async function servePublicPage(req, res, pathname) {
       <a class="cta" href="/">افتح التطبيق</a>
       <div style="margin-top:8px">${copyBtn}</div>
     </div>
-    <h2>أرخص سعر للـ1k في كل سيرفر</h2>
+    <h2>أرخص سعر في كل سيرفر</h2>
     <div class="card">${serverRows}</div>
     <h2>أحدث الإعلانات</h2>
     <div class="card">${adRows || '<div class="empty">مفيش إعلانات لسه.</div>'}</div>${copyScript}`;
