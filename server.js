@@ -240,6 +240,7 @@ async function initDb() {
   await pool.query("ALTER TABLE offers ADD COLUMN IF NOT EXISTS item TEXT NOT NULL DEFAULT 'silk'");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS item TEXT NOT NULL DEFAULT 'silk'");
   await pool.query("ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS item TEXT NOT NULL DEFAULT 'silk'");
+  await pool.query('ALTER TABLE notices ADD COLUMN IF NOT EXISTS ref TEXT');
   await pool.query('ALTER TABLE orders ALTER COLUMN price TYPE NUMERIC(14,2)');
   await pool.query('ALTER TABLE order_requests ALTER COLUMN price TYPE NUMERIC(14,2)');
   // ===== المحفظة: دفتر حركات ملحق فقط (append-only) =====
@@ -515,16 +516,16 @@ function qtyText(item, amount) {
   return `${(Math.round((n / 1000) * 10) / 10).toLocaleString('en-US', { maximumFractionDigits: 1 })}b جولد`;
 }
 
-async function addNotice(userId, kind, body) {
+async function addNotice(userId, kind, body, ref) {
   if (!userId) return;
-  await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)').run(userId, kind, body, now());
+  await prep('INSERT INTO notices(user_id, kind, body, created_at, ref) VALUES(?,?,?,?,?)').run(userId, kind, body, now(), ref || null);
 }
 
-async function notifyMiddles(kind, body, exceptId) {
+async function notifyMiddles(kind, body, exceptId, ref) {
   const rows = await prep("SELECT id FROM users WHERE role = 'middle' AND deleted_at IS NULL").all();
   for (const row of rows) {
     if (exceptId && row.id === exceptId) continue;
-    await addNotice(row.id, kind, body);
+    await addNotice(row.id, kind, body, ref);
   }
 }
 
@@ -795,12 +796,12 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/me' && method === 'GET') {
     const notices = user
-      ? await prep('SELECT id, kind, body, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
+      ? await prep('SELECT id, kind, body, ref, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
       : [];
     return json(res, 200, {
       user,
       feePct: Number(await getSetting('fee_pct', '5')),
-      notices: notices.map((n) => ({ id: n.id, kind: n.kind, body: n.body, createdAt: n.created_at, readAt: n.read_at })),
+      notices: notices.map((n) => ({ id: n.id, kind: n.kind, body: n.body, ref: n.ref || null, createdAt: n.created_at, readAt: n.read_at })),
     });
   }
 
@@ -1389,9 +1390,10 @@ async function handleApi(req, res, pathname) {
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
       .run(code, offer.id, offer.kind, itemOf(offer.item), offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod, Number(request.from_wallet || 0));
     await prep("UPDATE order_requests SET status = 'accepted', order_id = ? WHERE id = ?").run(info.rows[0].id, request.id);
-    await addNotice(request.requester_id, 'order_open', `أوردرك ${code} اتفتح على ${offer.server} (${qtyText(itemOf(offer.item), request.amount)}). الوسيط ${middle.name} هيتابع الخطوات.`);
-    await addNotice(offer.user_id, 'order_open', `أوردر ${code} اتفتح على إعلانك في ${offer.server}. الوسيط ${middle.name} بدأ الخطوات.`);
-    await notifyMiddles('middle', `أوردر جديد مستني وساطتك: ${code} — ${qtyText(itemOf(offer.item), request.amount)} على ${offer.server}.`, user.id);
+    const orderRef = `order:${info.rows[0].id}`;
+    await addNotice(request.requester_id, 'order_open', `أوردرك ${code} اتفتح على ${offer.server} (${qtyText(itemOf(offer.item), request.amount)}). الوسيط ${middle.name} هيتابع الخطوات.`, orderRef);
+    await addNotice(offer.user_id, 'order_open', `أوردر ${code} اتفتح على إعلانك في ${offer.server}. الوسيط ${middle.name} بدأ الخطوات.`, orderRef);
+    await notifyMiddles('middle', `أوردر جديد مستني وساطتك: ${code} — ${qtyText(itemOf(offer.item), request.amount)} على ${offer.server}.`, user.id, orderRef);
     const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
     void emailParty(request.requester_id, `أوردرك ${code} اتفتح`,
       `صاحب الإعلان وافق على طلبك.\nرقم الأوردر: ${code}\nالسيرفر: ${offer.server}\nالكمية: ${qtyText(offer.item, request.amount)}\n`
@@ -1460,8 +1462,9 @@ async function handleApi(req, res, pathname) {
     const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency, from_wallet, item) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
       .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency, fromWallet, oItem);
     const reqBody = `طلب جديد على إعلانك: ${user.name} عايز ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. افتح «أوردراتي» توافق أو ترفض.`;
-    await addNotice(offer.user_id, 'order_request', reqBody);
-    await notifyMiddles('admin_order_request', `طلب أوردر جديد: ${user.name} طلب ${qtyText(oItem, wanted)} من إعلان ${offer.server} بـ${moneyText(dealPrice, currency)}. لسه مستني موافقة صاحب الإعلان.`, user.id);
+    const reqRef = `request:${info.rows[0].id}`;
+    await addNotice(offer.user_id, 'order_request', reqBody, reqRef);
+    await notifyMiddles('admin_order_request', `طلب أوردر جديد: ${user.name} طلب ${qtyText(oItem, wanted)} من إعلان ${offer.server} بـ${moneyText(dealPrice, currency)}. لسه مستني موافقة صاحب الإعلان.`, user.id, reqRef);
     void emailParty(offer.user_id, `طلب جديد على إعلانك — ${offer.server}`,
       `${user.name} طلب ${qtyText(oItem, wanted)} من إعلانك على سيرفر ${offer.server}.\n`
       + `قيمة الصفقة: ${dealPrice} ${currency === 'USD' ? 'دولار (Binance)' : 'جنيه (فودافون كاش)'}.\n`
@@ -1532,8 +1535,8 @@ async function handleApi(req, res, pathname) {
     await prep("UPDATE orders SET status = 'disputed' WHERE id = ?").run(row.id);
     const others = [row.seller_id, row.buyer_id, row.middle_id].filter((id) => id !== user.id);
     for (const id of others) {
-      await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)')
-        .run(id, 'warn', `اتفتح نزاع على أوردر ${row.code} بسبب: ${reason}. المسؤول هيراجعه.`, now());
+      await prep('INSERT INTO notices(user_id, kind, body, created_at, ref) VALUES(?,?,?,?,?)')
+        .run(id, 'warn', `اتفتح نزاع على أوردر ${row.code} بسبب: ${reason}. المسؤول هيراجعه.`, now(), `order:${row.id}`);
       void emailParty(id, `نزاع مفتوح على أوردر ${row.code}`,
         `${user.name} فتح نزاع على الأوردر ${row.code} بسبب: ${reason}.\n`
         + 'الأوردر متوقف لحد ما المسؤول يراجعه. تقدر تكتب موقفك في شات الأوردر.');
@@ -1586,8 +1589,8 @@ async function handleApi(req, res, pathname) {
     await prep('UPDATE disputes SET status = ?, resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ?')
       .run(action === 'cancel' ? 'canceled' : 'resolved', note || (action === 'cancel' ? 'اتلغى الأوردر' : 'الأوردر رجع زي ما كان'), user.id, now(), d.id);
     for (const id of [order.seller_id, order.buyer_id, order.middle_id]) {
-      await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)')
-        .run(id, action === 'cancel' ? 'warn' : 'info', `نزاع أوردر ${order.code} اتحل: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.`, now());
+      await prep('INSERT INTO notices(user_id, kind, body, created_at, ref) VALUES(?,?,?,?,?)')
+        .run(id, action === 'cancel' ? 'warn' : 'info', `نزاع أوردر ${order.code} اتحل: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.`, now(), `order:${order.id}`);
       void emailParty(id, `نزاع أوردر ${order.code} اتحل`,
         `المسؤول حسم النزاع على الأوردر ${order.code}: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.\n`
         + (action === 'cancel' ? 'الكمية رجعت للإعلان.' : 'الأوردر رجع لحالته اللي كان عليها قبل النزاع.'));
@@ -2081,9 +2084,9 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/notices' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    const rows = await prep('SELECT id, kind, body, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(user.id);
+    const rows = await prep('SELECT id, kind, body, ref, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(user.id);
     return json(res, 200, {
-      notices: rows.map((r) => ({ id: r.id, kind: r.kind, body: r.body, createdAt: r.created_at, readAt: r.read_at || null })),
+      notices: rows.map((r) => ({ id: r.id, kind: r.kind, body: r.body, ref: r.ref || null, createdAt: r.created_at, readAt: r.read_at || null })),
       unread: rows.filter((r) => !r.read_at).length,
     });
   }
