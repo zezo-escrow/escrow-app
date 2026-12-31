@@ -226,6 +226,50 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS agreed_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_alerts INTEGER DEFAULT 1');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS from_wallet INTEGER DEFAULT 0');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS wallet_funded INTEGER DEFAULT 0');
+  await pool.query('ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS from_wallet INTEGER DEFAULT 0');
+  // ===== المحفظة: دفتر حركات ملحق فقط (append-only) =====
+  await pool.query(`CREATE TABLE IF NOT EXISTS wallet_entries (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    amount NUMERIC(14,2) NOT NULL,
+    kind TEXT NOT NULL,
+    ref TEXT,
+    memo TEXT,
+    actor_id INTEGER,
+    balance_after NUMERIC(14,2) NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS wallet_entries_user_idx ON wallet_entries (user_id, currency, id)');
+  await pool.query('CREATE INDEX IF NOT EXISTS wallet_entries_ref_idx ON wallet_entries (ref)');
+  await pool.query('CREATE INDEX IF NOT EXISTS wallet_entries_kind_idx ON wallet_entries (kind)');
+  await pool.query(`CREATE TABLE IF NOT EXISTS wallet_requests (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    amount NUMERIC(14,2) NOT NULL,
+    method TEXT NOT NULL,
+    reference TEXT,
+    dest TEXT,
+    status TEXT NOT NULL,
+    note TEXT,
+    decided_by INTEGER,
+    decided_at TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS wallet_requests_status_idx ON wallet_requests (status, id)');
+  // مفيش تعديل ولا مسح على الدفتر، على مستوى الداتابيز نفسها
+  await pool.query(`CREATE OR REPLACE FUNCTION wallet_no_mutation() RETURNS trigger AS $$
+  BEGIN
+    RAISE EXCEPTION 'wallet ledger is append-only: updates and deletes are not allowed';
+  END;
+  $$ LANGUAGE plpgsql`);
+  await pool.query('DROP TRIGGER IF EXISTS wallet_entries_guard ON wallet_entries');
+  await pool.query(`CREATE TRIGGER wallet_entries_guard BEFORE UPDATE OR DELETE ON wallet_entries
+    FOR EACH ROW EXECUTE FUNCTION wallet_no_mutation()`);
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_ads INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended INTEGER NOT NULL DEFAULT 0');
@@ -530,6 +574,98 @@ async function sendMail({ to, subject, text }) {
     return { ok: false, reason: 'network', detail: String(error && error.message) };
   }
 }
+
+// ===== المحفظة =====
+const CURRENCIES = ['EGP', 'USD'];
+const HOLDING_ID = 0; // حساب الأمانة: الفلوس المحجوزة في أوردرات مفتوحة
+const money2 = (v) => Math.round(Number(v || 0) * 100) / 100;
+
+async function withTx(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await fn(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch {}
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function walletBalance(userId, currency) {
+  const row = await one('SELECT COALESCE(SUM(amount),0) AS b FROM wallet_entries WHERE user_id = ? AND currency = ?', [userId, currency]);
+  return money2(row.b);
+}
+
+// قفل على مستوى (الحساب + العملة): الحركات على نفس الحساب بتمشي واحدة ورا التانية
+async function lockWallet(client, userId, currency) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`wallet:${userId}:${currency}`]);
+}
+
+async function postEntry(client, { userId, currency, amount, kind, ref = null, memo = null, actorId = null }) {
+  if (!CURRENCIES.includes(currency)) throw new Error('BAD_CURRENCY');
+  const amt = money2(amount);
+  if (!amt) throw new Error('ZERO_AMOUNT');
+  await lockWallet(client, userId, currency);
+  const cur = await client.query('SELECT COALESCE(SUM(amount),0) AS b FROM wallet_entries WHERE user_id = $1 AND currency = $2', [userId, currency]);
+  const next = money2(Number(cur.rows[0].b) + amt);
+  if (next < 0) throw new Error('INSUFFICIENT');
+  await client.query(
+    'INSERT INTO wallet_entries(user_id, currency, amount, kind, ref, memo, actor_id, balance_after, created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [userId, currency, amt, kind, ref, memo, actorId, next, now()]
+  );
+  return next;
+}
+
+const orderCurrency = (order) => (String(order.currency || '').toUpperCase() === 'USD' ? 'USD' : 'EGP');
+
+// حجز مبلغ الأوردر من محفظة المشتري لصندوق الأمانة
+async function walletFundOrder(client, order, actorId) {
+  const currency = orderCurrency(order);
+  const amount = money2(order.price);
+  if (amount <= 0) throw new Error('BAD_AMOUNT');
+  await postEntry(client, { userId: order.buyer_id, currency, amount: -amount, kind: 'order_payment', ref: order.code, memo: `حجز مبلغ أوردر ${order.code}`, actorId });
+  await postEntry(client, { userId: HOLDING_ID, currency, amount, kind: 'order_holding', ref: order.code, memo: `أمانة أوردر ${order.code}`, actorId });
+}
+
+// تسليم الأمانة: صافي للبايع + عمولة للوسيط
+async function walletReleaseOrder(client, order, actorId) {
+  const currency = orderCurrency(order);
+  const price = money2(order.price);
+  const feePct = Number(order.fee_pct || 0);
+  const fee = money2((price * feePct) / 100);
+  const net = money2(price - fee);
+  await postEntry(client, { userId: HOLDING_ID, currency, amount: -price, kind: 'order_release', ref: order.code, memo: `تسليم أمانة أوردر ${order.code}`, actorId });
+  await postEntry(client, { userId: order.seller_id, currency, amount: net, kind: 'seller_payout', ref: order.code, memo: `صافي أوردر ${order.code} بعد عمولة ${feePct}%`, actorId });
+  if (fee > 0) {
+    await postEntry(client, { userId: order.middle_id, currency, amount: fee, kind: 'commission', ref: order.code, memo: `عمولة أوردر ${order.code}`, actorId });
+  }
+  return { price, fee, net };
+}
+
+// رجوع الفلوس للمشتري لو الأوردر اتلغى وهو محجوز من المحفظة
+async function walletRefundOrder(client, order, actorId) {
+  const currency = orderCurrency(order);
+  const amount = money2(order.price);
+  await postEntry(client, { userId: HOLDING_ID, currency, amount: -amount, kind: 'order_refund', ref: order.code, memo: `إرجاع أمانة أوردر ${order.code}`, actorId });
+  await postEntry(client, { userId: order.buyer_id, currency, amount, kind: 'refund', ref: order.code, memo: `استرجاع مبلغ أوردر ${order.code}`, actorId });
+}
+
+const KIND_AR = {
+  deposit: 'إيداع',
+  withdrawal: 'سحب',
+  order_payment: 'دفع أوردر',
+  order_holding: 'حجز أمانة',
+  order_release: 'تسليم أمانة',
+  seller_payout: 'صافي للبايع',
+  commission: 'عمولة',
+  order_refund: 'إرجاع أمانة',
+  refund: 'استرجاع',
+  correction: 'تصحيح',
+};
 
 const STATUS_AR = {
   requested: 'الأوردر اتفتح ومستني حجز السلك',
@@ -1163,9 +1299,9 @@ async function handleApi(req, res, pathname) {
     let code = makeCode();
     while (await prep('SELECT 1 FROM orders WHERE code = ?').get(code)) code = makeCode();
     await prep('UPDATE offers SET remaining = ? WHERE id = ?').run(available - request.amount, offer.id);
-    const info = await prep(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments, vodafone, binance, currency, method)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
-      .run(code, offer.id, offer.kind, offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod);
+    const info = await prep(`INSERT INTO orders(code, offer_id, kind, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments, vodafone, binance, currency, method, from_wallet)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
+      .run(code, offer.id, offer.kind, offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod, Number(request.from_wallet || 0));
     await prep("UPDATE order_requests SET status = 'accepted', order_id = ? WHERE id = ?").run(info.rows[0].id, request.id);
     const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
     void emailParty(request.requester_id, `أوردرك ${code} اتفتح`,
@@ -1220,8 +1356,13 @@ async function handleApi(req, res, pathname) {
     if (!user.agreedAt) return json(res, 400, { error: 'لازم توافق على اتفاقية الاستخدام الأول.', needAgreement: true });
     const duplicate = await prep("SELECT id FROM order_requests WHERE offer_id = ? AND requester_id = ? AND status = 'pending'").get(offer.id, user.id);
     if (duplicate) return json(res, 400, { error: 'عندك طلب مستني موافقة صاحب الإعلان بالفعل.' });
-    const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency) VALUES(?,?,?,?,?,?,?,?) RETURNING id')
-      .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency);
+    const fromWallet = body.fromWallet === true || body.fromWallet === 'true' ? 1 : 0;
+    if (fromWallet) {
+      const bal = await walletBalance(user.id, currency);
+      if (bal < dealPrice) return json(res, 400, { error: `رصيدك في المحفظة ${bal} ${currency === 'USD' ? '$' : 'ج.م'} ومش كافي للأوردر (${dealPrice}). زوّد رصيدك أو اختار الدفع بره المحفظة.`, walletShort: true, balance: bal });
+    }
+    const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency, from_wallet) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id')
+      .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency, fromWallet);
     void emailParty(offer.user_id, `طلب جديد على إعلانك — ${offer.server}`,
       `${user.name} طلب ${wanted.toLocaleString('en-US')} سلك من إعلانك على سيرفر ${offer.server}.\n`
       + `قيمة الصفقة: ${dealPrice} ${currency === 'USD' ? 'دولار (Binance)' : 'جنيه (فودافون كاش)'}.\n`
@@ -1385,10 +1526,39 @@ async function handleApi(req, res, pathname) {
     } else if (!isMiddle) {
       return json(res, 403, { error: 'الوسيط بس هو اللي بيحرك الخطوات.' });
     }
-    await prep('UPDATE orders SET status = ?, done_at = ? WHERE id = ?')
-      .run(target, target === 'done' ? now() : row.done_at, row.id);
-    if (target === 'canceled') {
-      await prep('UPDATE offers SET remaining = LEAST(amount, COALESCE(remaining, amount) + ?) WHERE id = ?').run(row.amount, row.offer_id);
+    // الخطوة + أي حركة فلوس في نفس الترانساكشن، بقفل على الأوردر: مفيش دبل سبيند ولا حركة نص-نص
+    let settlement = null;
+    try {
+      settlement = await withTx(async (client) => {
+        const locked = await client.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [row.id]);
+        const o = locked.rows[0];
+        if (!o) throw new Error('NOT_FOUND');
+        if (o.status !== row.status) throw new Error('STALE');
+        let out = null;
+        if (target === 'paid' && Number(o.from_wallet) === 1 && Number(o.wallet_funded) !== 1) {
+          await walletFundOrder(client, o, user.id);
+          await client.query('UPDATE orders SET wallet_funded = 1 WHERE id = $1', [o.id]);
+          out = { funded: true, price: money2(o.price) };
+        }
+        if (target === 'done' && Number(o.wallet_funded) === 1) {
+          out = await walletReleaseOrder(client, o, user.id);
+        }
+        if (target === 'canceled' && Number(o.wallet_funded) === 1) {
+          await walletRefundOrder(client, o, user.id);
+          await client.query('UPDATE orders SET wallet_funded = 0 WHERE id = $1', [o.id]);
+          out = { refunded: true };
+        }
+        await client.query('UPDATE orders SET status = $1, done_at = $2 WHERE id = $3', [target, target === 'done' ? now() : o.done_at, o.id]);
+        if (target === 'canceled') {
+          await client.query('UPDATE offers SET remaining = LEAST(amount, COALESCE(remaining, amount) + $1) WHERE id = $2', [o.amount, o.offer_id]);
+        }
+        return out;
+      });
+    } catch (error) {
+      const msg = String(error && error.message);
+      if (msg === 'INSUFFICIENT') return json(res, 400, { error: 'رصيد المشتري في المحفظة مش كافي للأوردر ده. لازم يزوّد رصيده الأول.' });
+      if (msg === 'STALE') return json(res, 409, { error: 'الأوردر اتغيّر من حد تاني، افتحه من جديد.' });
+      throw error;
     }
     for (const id of [row.seller_id, row.buyer_id, row.middle_id].filter((x) => x !== user.id)) {
       void emailParty(id, `أوردر ${row.code}: ${STATUS_AR[target] || target}`,
