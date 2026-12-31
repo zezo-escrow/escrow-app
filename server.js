@@ -164,6 +164,7 @@ async function initDb() {
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS unit_price_usd NUMERIC(12,2)');
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS price_usd NUMERIC(12,2)');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS currency TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS done_at TEXT');
   await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS method TEXT');
   await pool.query('ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS currency TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT');
@@ -1169,7 +1170,8 @@ async function handleApi(req, res, pathname) {
     } else if (!isMiddle) {
       return json(res, 403, { error: 'الوسيط بس هو اللي بيحرك الخطوات.' });
     }
-    await prep('UPDATE orders SET status = ? WHERE id = ?').run(target, row.id);
+    await prep('UPDATE orders SET status = ?, done_at = ? WHERE id = ?')
+      .run(target, target === 'done' ? now() : row.done_at, row.id);
     if (target === 'canceled') {
       await prep('UPDATE offers SET remaining = LEAST(amount, COALESCE(remaining, amount) + ?) WHERE id = ?').run(row.amount, row.offer_id);
     }
@@ -1225,7 +1227,12 @@ async function handleApi(req, res, pathname) {
     const fee = Number(body.feePct);
     if (!Number.isFinite(fee) || fee < 1 || fee > 50) return json(res, 400, { error: 'العمولة لازم تكون من 1 لـ50.' });
     await setSetting('fee_pct', fee);
-    return json(res, 200, { feePct: fee });
+    const rate = body.usdEgp == null ? null : Number(body.usdEgp);
+    if (rate != null) {
+      if (!Number.isFinite(rate) || rate < 1 || rate > 1000) return json(res, 400, { error: 'سعر الدولار لازم يكون بين 1 و1000 جنيه.' });
+      await setSetting('usd_egp', Math.round(rate));
+    }
+    return json(res, 200, { feePct: fee, usdEgp: Number(await getSetting('usd_egp', '50')) });
   }
 
   if (pathname === '/api/support' && method === 'GET') {
@@ -1292,6 +1299,86 @@ async function handleApi(req, res, pathname) {
     if (id) await prep('UPDATE notices SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL').run(now(), id, user.id);
     else await prep('UPDATE notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(now(), user.id);
     return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/stats' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'الأرقام دي للمسؤول بس.' });
+    const byStatus = await prep('SELECT status, COUNT(*) AS n FROM orders GROUP BY status').all();
+    const money = await prep(`
+      SELECT COALESCE(currency, 'EGP') AS cur,
+             COUNT(*) AS n,
+             COALESCE(SUM(price), 0) AS volume,
+             COALESCE(SUM(price * fee_pct / 100.0), 0) AS fee
+      FROM orders WHERE status = 'done'
+      GROUP BY COALESCE(currency, 'EGP')
+    `).all();
+    const byServer = await prep(`
+      SELECT server,
+             COUNT(*) AS n,
+             COUNT(*) FILTER (WHERE status = 'done') AS done,
+             COALESCE(SUM(CASE WHEN status = 'done' THEN price ELSE 0 END), 0) AS volume,
+             COALESCE(SUM(CASE WHEN status = 'done' THEN price * fee_pct / 100.0 ELSE 0 END), 0) AS fee
+      FROM orders GROUP BY server ORDER BY volume DESC
+    `).all();
+    const topSellers = await prep(`
+      SELECT u.id, u.name, COUNT(*) AS deals, COALESCE(SUM(o.price), 0) AS volume
+      FROM orders o JOIN users u ON u.id = o.seller_id
+      WHERE o.status = 'done'
+      GROUP BY u.id, u.name ORDER BY deals DESC, volume DESC LIMIT 10
+    `).all();
+    const timing = await prep(`
+      SELECT COUNT(*) AS n,
+             AVG(EXTRACT(EPOCH FROM (done_at::timestamptz - created_at::timestamptz)) / 60.0) AS avg_minutes
+      FROM orders WHERE status = 'done' AND done_at IS NOT NULL AND created_at IS NOT NULL
+    `).get();
+    const recent = await prep(`
+      SELECT id, code, server, amount, price, currency, status, created_at, done_at
+      FROM orders ORDER BY id DESC LIMIT 20
+    `).all();
+    return json(res, 200, {
+      byStatus: byStatus.map((r) => ({ status: r.status, count: Number(r.n) })),
+      money: money.map((r) => ({ currency: r.cur, orders: Number(r.n), volume: Number(r.volume), fee: Math.round(Number(r.fee)) })),
+      byServer: byServer.map((r) => ({
+        server: r.server, orders: Number(r.n), done: Number(r.done),
+        volume: Number(r.volume), fee: Math.round(Number(r.fee)),
+      })),
+      topSellers: topSellers.map((r) => ({ id: r.id, name: r.name, deals: Number(r.deals), volume: Number(r.volume) })),
+      avgMinutes: timing && timing.avg_minutes == null ? null : Math.round(Number(timing.avg_minutes)),
+      recent: recent.map((r) => ({
+        id: r.id, code: r.code, server: r.server, amount: r.amount, price: Number(r.price),
+        currency: r.currency || 'EGP', status: r.status, createdAt: r.created_at, doneAt: r.done_at,
+      })),
+      usdEgp: Number(await getSetting('usd_egp', '50')),
+      feePct: Number(await getSetting('fee_pct', '5')),
+    });
+  }
+
+  if (pathname === '/api/admin/export' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'الملف ده للمسؤول بس.' });
+    const rows = await prep(`
+      SELECT o.code, o.created_at, o.done_at, o.server, o.kind, o.amount, o.price, COALESCE(o.currency,'EGP') AS currency,
+             o.fee_pct, ROUND(o.price * o.fee_pct / 100.0) AS fee, o.status,
+             s.name AS seller, b.name AS buyer, m.name AS middle
+      FROM orders o
+      JOIN users s ON s.id = o.seller_id
+      JOIN users b ON b.id = o.buyer_id
+      JOIN users m ON m.id = o.middle_id
+      ORDER BY o.id DESC
+    `).all();
+    const esc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+    const head = ['code', 'created_at', 'done_at', 'server', 'kind', 'amount', 'price', 'currency', 'fee_pct', 'fee', 'status', 'seller', 'buyer', 'middle'];
+    const csv = [head.join(',')]
+      .concat(rows.map((r) => [r.code, r.created_at, r.done_at, r.server, r.kind, r.amount, r.price, r.currency, r.fee_pct, r.fee, r.status, r.seller, r.buyer, r.middle].map(esc).join(',')))
+      .join('\n');
+    res.writeHead(200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="sromarket-orders.csv"',
+      'cache-control': 'no-store',
+    });
+    res.end('\ufeff' + csv);
+    return true;
   }
 
   if (pathname === '/api/admin/users' && method === 'GET') {
