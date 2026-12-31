@@ -813,3 +813,13 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   background: var(--card); color: var(--ink-2); border: 1px solid var(--hairline);
 }
 .sort-chip.on { background: var(--red); border-color: var(--red); color: #fff; }
+
+/* أرقام التطبيق */
+.stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 16px; }
+.stat-card { padding: 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 2px; }
+.stat-card b { font-size: 17px; color: var(--ink); }
+.stat-card span { font-size: 11px; color: var(--ink-2); }
+.table-wrap { overflow-x: auto; margin-bottom: 16px; }
+.stat-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.stat-table th, .stat-table td { padding: 8px 10px; text-align: start; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
+.stat-table th { color: var(--ink-2); font-weight: 600; font-size: 12px; }
