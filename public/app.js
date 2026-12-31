@@ -23,6 +23,7 @@ const state = {
   adminServers: [],
   renameServer: null,
   adminUsers: [],
+  stats: null,
   warnFor: null,
   deleteFor: null,
   noteFor: null,
@@ -731,6 +732,67 @@ function adminUsersView() {
   `;
 }
 
+async function loadAdminStats() {
+  if (!state.me || state.me.role !== 'middle') { state.stats = null; return; }
+  try {
+    state.stats = await api('/api/admin/stats');
+  } catch {
+    state.stats = null;
+  }
+}
+
+function moneyBoth(amount, cur) {
+  const n = Number(amount) || 0;
+  if (cur === 'USD') return `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  return `${n.toLocaleString('en-US')} ج.م`;
+}
+
+function adminStatsView() {
+  const st = state.stats;
+  if (!st) return `${header()}<h2>أرقام التطبيق</h2><p class="muted">بيتحمّل…</p>`;
+  const done = (st.byStatus || []).find((x) => x.status === 'done');
+  const all = (st.byStatus || []).reduce((sum, x) => sum + x.count, 0);
+  const egp = (st.money || []).find((m) => m.currency !== 'USD') || { orders: 0, volume: 0, fee: 0 };
+  const usd = (st.money || []).find((m) => m.currency === 'USD') || { orders: 0, volume: 0, fee: 0 };
+  const avg = st.avgMinutes == null ? '—' : (st.avgMinutes >= 60 ? `${Math.round(st.avgMinutes / 60)} ساعة` : `${st.avgMinutes} دقيقة`);
+  return `${header()}
+    <h2>أرقام التطبيق</h2>
+    <p class="muted">كل الأرقام من الأوردرات الحقيقية. التداول والعمولة بيتحسبوا على الأوردرات اللي تمت بس.</p>
+    <div class="stat-grid">
+      <div class="stat-card"><b>${all}</b><span>إجمالي الأوردرات</span></div>
+      <div class="stat-card"><b>${done ? done.count : 0}</b><span>أوردرات تمت</span></div>
+      <div class="stat-card"><b>${moneyBoth(egp.volume, 'EGP')}</b><span>تداول بالجنيه</span></div>
+      <div class="stat-card"><b>${moneyBoth(usd.volume, 'USD')}</b><span>تداول بالدولار</span></div>
+      <div class="stat-card"><b>${moneyBoth(egp.fee, 'EGP')}</b><span>عمولتك بالجنيه</span></div>
+      <div class="stat-card"><b>${moneyBoth(usd.fee, 'USD')}</b><span>عمولتك بالدولار</span></div>
+      <div class="stat-card"><b>${avg}</b><span>متوسط وقت التسليم</span></div>
+    </div>
+
+    <h3>حسب السيرفر</h3>
+    ${(st.byServer || []).length ? `<div class="table-wrap"><table class="stat-table">
+      <thead><tr><th>السيرفر</th><th>أوردرات</th><th>تمت</th><th>تداول</th><th>عمولة</th></tr></thead>
+      <tbody>${st.byServer.map((r) => `<tr><td>${esc(r.server)}</td><td>${r.orders}</td><td>${r.done}</td><td>${r.volume.toLocaleString('en-US')}</td><td>${r.fee.toLocaleString('en-US')}</td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="muted">مفيش أوردرات لسه.</p>'}
+
+    <h3>أكتر بايعة اشتغلت</h3>
+    ${(st.topSellers || []).length ? `<div class="table-wrap"><table class="stat-table">
+      <thead><tr><th>الحساب</th><th>صفقات تمت</th><th>تداول</th></tr></thead>
+      <tbody>${st.topSellers.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.deals}</td><td>${r.volume.toLocaleString('en-US')}</td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="muted">لسه مفيش صفقات مكتملة.</p>'}
+
+    <section class="info-card">
+      <h3 class="info-title">سعر الدولار للمقارنة</h3>
+      <p class="info-note">بيستخدم في ترتيب الإعلانات "أقل سعر" لما تبقى فيه إعلانات بالجنيه وإعلانات بالدولار.</p>
+      <div class="field"><label for="usdEgp">الدولار = كام جنيه</label><input id="usdEgp" inputmode="numeric" value="${st.usdEgp}" /></div>
+      <div class="actions"><button class="btn primary" data-save-rate="1">احفظ سعر الدولار</button></div>
+    </section>
+
+    <div class="actions">
+      <a class="btn" href="/api/admin/export" download>نزّل كل الأوردرات CSV</a>
+    </div>
+  `;
+}
+
 function adminServersView() {
   const list = state.adminServers || [];
   const rows = list.map((s) => (state.renameServer === s.name
@@ -862,6 +924,7 @@ function menuView() {
       ${menuRow('account', 'user', 'الملف الشخصي', state.me?.name || '')}
       ${menuRow('myorders', 'doc', 'أوردراتي', 'نشطة، تمت، وإعلاناتي المتاحة')}
       ${menuRow('settings', 'gear', 'الإعدادات', `العمولة ${state.feePct} بالميّة`)}
+      ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
@@ -930,6 +993,11 @@ function settingsView() {
            <p class="info-note">العمولة بيغيرها الوسيط المسؤول بس.</p>`}
     </section>
     ${middle ? `<section class="info-card">
+      <h3 class="info-title">أرقام التطبيق</h3>
+      <p class="info-note">التداول والعمولات ومتوسط وقت التسليم، وتنزيل كل الأوردرات.</p>
+      <div class="actions"><button class="btn" data-go="adminstats">افتح الأرقام</button></div>
+    </section>
+    <section class="info-card">
       <h3 class="info-title">الحسابات</h3>
       <p class="info-note">شوف كل الحسابات، ابعت تحذير، امنع حساب من الإعلانات، أو وقّفه.</p>
       <div class="actions"><button class="btn" data-go="adminusers">إدارة الحسابات</button></div>
@@ -1317,7 +1385,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats'];
 
 function render() {
   applyChrome();
@@ -1336,6 +1404,7 @@ function render() {
     settings: settingsView,
     adminservers: adminServersView,
     adminusers: adminUsersView,
+    adminstats: adminStatsView,
     terms: termsView,
     agreement: agreementView,
     support: supportView,
@@ -1587,6 +1656,7 @@ function go(view) {
   if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers') loadAll().then(render).catch(() => render());
   if (view === 'adminservers') loadAdminServers().then(render).catch(() => render());
   if (view === 'adminusers') loadAdminUsers().then(render).catch(() => render());
+  if (view === 'adminstats') loadAdminStats().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
     state.supportMessages = [];
@@ -2088,6 +2158,19 @@ app.addEventListener('click', async (event) => {
       await loadAll();
       render();
       toast('الأوردر اتحدّث.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.saveRate) {
+    const value = Number(document.getElementById('usdEgp')?.value);
+    try {
+      const res = await api('/api/settings', { method: 'POST', body: { feePct: state.feePct, usdEgp: value } });
+      state.usdEgp = res.usdEgp;
+      if (state.stats) state.stats.usdEgp = res.usdEgp;
+      toast('سعر الدولار اتحفظ.');
+      render();
     } catch (error) {
       toast(error.message);
     }
