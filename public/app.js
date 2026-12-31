@@ -190,13 +190,26 @@ function toast(text) {
   setTimeout(() => toastEl.classList.remove('show'), 2600);
 }
 
-async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(path, {
-    method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-    credentials: 'same-origin',
-  });
+async function api(path, { method = 'GET', body, timeoutMs = 15000 } = {}) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body ? { 'content-type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
+      signal: controller ? controller.signal : undefined,
+    });
+  } catch (error) {
+    // الشبكة وقعت أو السيرفر مش راد: بنقولها صريحة بدل ما الشاشة تفضل سودا.
+    const offline = new Error('مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.');
+    offline.network = true;
+    throw offline;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || 'حصل خطأ، جرب تاني.');
@@ -2370,8 +2383,23 @@ function reviewsView() {
   `;
 }
 
+function offlineView() {
+  return `<div class="offline">
+    <div class="offline-mark" aria-hidden="true">!</div>
+    <h2>مفيش اتصال بالسيرفر</h2>
+    <p class="muted">${esc(state.offlineReason || 'التطبيق مش قادر يوصل للسيرفر. اتأكد إن النت شغال.')}</p>
+    <p class="info-note">لو الصفحة دي بتظهر كل مرة من غير VPN، يبقى مزود الخدمة عندك قافل عنوان السيرفر. جرّب تشغّل VPN وافتح تاني، وإحنا شغالين على عنوان بديل.</p>
+    <div class="actions"><button class="btn primary" data-retry-connection="1" ${state.retrying ? 'disabled' : ''}>${state.retrying ? 'بنحاول نوصل…' : 'جرّب تاني'}</button></div>
+  </div>`;
+}
+
 function render() {
   applyChrome();
+  if (state.offline) {
+    app.innerHTML = offlineView();
+    applyI18nDom(app);
+    return;
+  }
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
     app.innerHTML = authView();
     applyI18nDom(app);
@@ -2745,12 +2773,21 @@ async function openFromLink() {
 
 async function boot() {
   attachPullToRefresh();
+  state.offline = false;
   try {
     const cfg = await api('/api/config');
     state.googleClientId = cfg.googleClientId || null;
     state.emailSignup = !!cfg.emailSignup;
     state.usdEgp = Number(cfg.usdEgp) > 0 ? Number(cfg.usdEgp) : 50;
-  } catch { state.googleClientId = null; }
+  } catch (error) {
+    state.googleClientId = null;
+    if (error && error.network) {
+      state.offline = true;
+      state.offlineReason = error.message;
+      render();
+      return;
+    }
+  }
   try {
     const me = await api('/api/me');
     state.me = me.user;
@@ -2758,8 +2795,14 @@ async function boot() {
     state.notices = me.notices || [];
     if (me.user?.lang) state.lang = me.user.lang;
     if (me.user?.theme) state.theme = me.user.theme;
-  } catch {
+  } catch (error) {
     state.me = null;
+    if (error && error.network) {
+      state.offline = true;
+      state.offlineReason = error.message;
+      render();
+      return;
+    }
   }
   if (!state.me) {
     try {
@@ -3234,6 +3277,17 @@ app.addEventListener('click', async (event) => {
       return;
     }
     enableNotifications();
+    return;
+  }
+  if (target.dataset.retryConnection) {
+    state.retrying = true;
+    render();
+    try {
+      await boot();
+    } finally {
+      state.retrying = false;
+      render();
+    }
     return;
   }
   if (target.dataset.notifTest) {
