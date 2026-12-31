@@ -212,6 +212,7 @@ async function initDb() {
   await pool.query('ALTER TABLE order_requests ADD COLUMN IF NOT EXISTS currency TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS agreed_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_ads INTEGER NOT NULL DEFAULT 0');
@@ -352,8 +353,15 @@ async function currentUser(req) {
   if (!token) return null;
   const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!session) return null;
-  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, blocked_ads, suspended, warn_count, deleted_at FROM users WHERE id = ?').get(session.user_id);
+  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(session.user_id);
   if (!row) return null;
+  // آخر ظهور: بنحدثه مرة كل دقيقتين بالكتير عشان مانضربش الداتابيز مع كل طلب.
+  try {
+    const seenAt = row.last_seen ? new Date(row.last_seen).getTime() : 0;
+    if (!seenAt || Date.now() - seenAt > 120000) {
+      await prep('UPDATE users SET last_seen = ? WHERE id = ?').run(now(), row.id);
+    }
+  } catch {}
   // الحساب الموقوف بيخرج من كل جلساته، وأي جلسة قديمة بتتلغي.
   if (row.suspended || row.deleted_at) {
     await prep('DELETE FROM sessions WHERE user_id = ?').run(row.id);
@@ -434,6 +442,7 @@ function offerView(row, viewer) {
     priceUsd: row.price_usd == null ? null : Number(row.price_usd),
     remainingPrice: Math.round(((row.remaining == null ? row.amount : row.remaining) / 1000) * (row.unit_price == null ? (row.price / row.amount) * 1000 : row.unit_price)),
     soldOut: (row.remaining == null ? row.amount : row.remaining) <= 0,
+    sellerLastSeen: row.owner_last_seen || null,
   };
 }
 
@@ -923,7 +932,7 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/offers' && method === 'GET') {
     const rows = await prep(`
-      SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id
+      SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role, u.last_seen AS owner_last_seen FROM offers of JOIN users u ON u.id = of.user_id
       ORDER BY of.id DESC LIMIT 200
     `).all();
     return json(res, 200, { offers: rows.map((row) => offerView(row, user)) });
@@ -980,7 +989,7 @@ async function handleApi(req, res, pathname) {
     const info = await prep('INSERT INTO offers(user_id, kind, server, amount, price, contact, note, created_at, photo, remaining, payments, vodafone, binance, unit_price, unit_price_usd, price_usd) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id')
       .run(user.id, kind, server, amount, price, contact, note, now(), photoName, amount, payments.join(','),
         payments.includes('vodafone') ? vodafone : null, payments.includes('binance') ? binance : null, unitPrice, unitPriceUsd, priceUsd);
-    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
+    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role, u.last_seen AS owner_last_seen FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(info.rows[0].id);
     return json(res, 200, { offer: offerView(row, user) });
   }
 
@@ -998,7 +1007,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (offerMatch && method === 'GET') {
-    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
+    const row = await prep('SELECT of.*, u.name AS owner_name, u.photo AS owner_photo, u.role AS owner_role, u.last_seen AS owner_last_seen FROM offers of JOIN users u ON u.id = of.user_id WHERE of.id = ?').get(Number(offerMatch[1]));
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
     return json(res, 200, { offer: offerView(row, user) });
   }
