@@ -1149,6 +1149,18 @@ function newOfferView() {
     </form>`;
 }
 
+function shareLink(kind, value) {
+  const origin = location.origin;
+  const url = kind === 'ad' ? `${origin}/ad/${value}` : `${origin}/u/${encodeURIComponent(value)}`;
+  const text = kind === 'ad' ? 'شوف الإعلان ده على Sro Market' : 'صفحة البايع على Sro Market';
+  if (navigator.share) {
+    navigator.share({ title: 'Sro Market', text, url }).catch(() => {});
+    return;
+  }
+  const copy = () => navigator.clipboard.writeText(url).then(() => toast('اللينك اتنسخ.')).catch(() => toast(url));
+  copy();
+}
+
 function offerView() {
   const offer = state.selectedOffer;
   if (!offer) return `${header()}<p class="muted">اختار إعلان الأول.</p>`;
@@ -1162,7 +1174,7 @@ function offerView() {
       <div><dt>الكمية المتاحة</dt><dd>${silk(available)} (${kOf(available)})</dd></div>
       ${(offer.payments || []).includes('vodafone') || !(offer.payments || []).length ? `<div><dt>سعر الـ1k (جنيه)</dt><dd>${moneyIn(unitOf(offer), 'EGP')}</dd></div>` : ''}
       ${(offer.payments || []).includes('binance') ? `<div><dt>سعر الـ1k (دولار)</dt><dd>${moneyIn(offer.unitPriceUsd || 0, 'USD')}</dd></div>` : ''}
-      <div><dt>صاحب الإعلان</dt><dd>${esc(offer.seller)}</dd></div>
+      <div><dt>صاحب الإعلان</dt><dd><a class="linklike" href="/u/${encodeURIComponent(offer.seller || '')}">${esc(offer.seller)}</a></dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>التواصل</dt><dd>${offer.contactHidden ? 'بيظهر بعد موافقة صاحب الإعلان' : esc(offer.contact || '—')}</dd></div>
       ${offer.payout ? `<div><dt>بيانات الاستلام</dt><dd>${[
@@ -1173,6 +1185,7 @@ function offerView() {
       <div><dt>نزل</dt><dd>${esc(timeAgo(offer.createdAt))}</dd></div>
     </dl>
     ${offer.note ? `<p class="muted">${esc(offer.note)}</p>` : ''}
+    <div class="actions"><button class="btn ghost" data-share-ad="${offer.id}">شارك الإعلان بلينك</button></div>
     ${mine
       ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${silk(available)}، والأصل ${silk(offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
       <div class="actions">
@@ -1598,6 +1611,25 @@ async function loadRequests() {
   }
 }
 
+async function openFromLink() {
+  const params = new URLSearchParams(location.search);
+  const adId = Number(params.get('ad') || 0);
+  if (!adId) return false;
+  try {
+    const { offer } = await api('/api/offers/' + adId);
+    if (offer) {
+      state.selectedOffer = offer;
+      state.view = 'offer';
+      render();
+      try { history.replaceState(null, '', '/'); } catch {}
+      return true;
+    }
+  } catch {
+    toast('الإعلان ده مش موجود.');
+  }
+  return false;
+}
+
 async function boot() {
   try {
     const cfg = await api('/api/config');
@@ -1629,6 +1661,7 @@ async function boot() {
   await loadAll().catch(() => {});
   await loadRequests();
   await loadAlerts();
+  if (await openFromLink()) return;
   render();
   setInterval(async () => {
     if (!state.me) return;
@@ -1935,6 +1968,10 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.shareAd) {
+    shareLink('ad', target.dataset.shareAd);
     return;
   }
   if (target.dataset.takeOrder) {
