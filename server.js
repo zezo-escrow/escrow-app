@@ -1907,6 +1907,15 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/notices' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const rows = await prep('SELECT id, kind, body, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(user.id);
+    return json(res, 200, {
+      notices: rows.map((r) => ({ id: r.id, kind: r.kind, body: r.body, createdAt: r.created_at, readAt: r.read_at || null })),
+      unread: rows.filter((r) => !r.read_at).length,
+    });
+  }
+
   if (pathname === '/api/notices/read' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const body = await readBody(req);
