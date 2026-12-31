@@ -113,6 +113,12 @@ button.btn {
   cursor: pointer;
 }
 button.btn.primary { background: #3b2f31; border-color: #3b2f31; color: #fff; font-weight: 600; }
+a.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--hairline); border-radius: 10px; background: var(--card);
+  color: var(--ink); font: inherit; padding: 10px 16px; min-height: 44px;
+  text-decoration: none; cursor: pointer;
+}
 button.btn.ghost { border-color: transparent; color: var(--ink-2); }
 button.btn:disabled { opacity: 0.5; cursor: default; }
 
