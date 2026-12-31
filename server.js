@@ -225,6 +225,7 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS agreed_at TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_alerts INTEGER DEFAULT 1');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_ads INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended INTEGER NOT NULL DEFAULT 0');
@@ -364,7 +365,7 @@ async function currentUser(req) {
   if (!token) return null;
   const session = await prep('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!session) return null;
-  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(session.user_id);
+  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, email, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(session.user_id);
   if (!row) return null;
   // آخر ظهور: بنحدثه مرة كل دقيقتين بالكتير عشان مانضربش الداتابيز مع كل طلب.
   try {
@@ -383,6 +384,7 @@ async function currentUser(req) {
     photoUrl: row.photo ? `/api/user-photo/${row.id}` : null,
     theme: row.theme || 'dark', lang: row.lang || 'ar',
     phone: row.phone || null, agreedAt: row.agreed_at || null,
+    email: row.email || null, emailAlerts: Number(row.email_alerts == null ? 1 : row.email_alerts) === 1,
     blockedAds: !!row.blocked_ads, warnCount: Number(row.warn_count || 0),
   };
 }
@@ -526,6 +528,29 @@ async function sendMail({ to, subject, text }) {
     return { ok: true };
   } catch (error) {
     return { ok: false, reason: 'network', detail: String(error && error.message) };
+  }
+}
+
+const STATUS_AR = {
+  requested: 'الأوردر اتفتح ومستني حجز السلك',
+  silk: 'السلك اتحجز ومستني تحويل الفلوس',
+  paid: 'الفلوس اتحولت ومستني تسليم السلك',
+  done: 'الأوردر خلص',
+  canceled: 'الأوردر اتلغى',
+};
+
+const APP_URL = 'https://escrow-app-gtdb.onrender.com';
+
+// تنبيه إيميل لطرف في أوردر. بيتبعت في الخلفية ومش بيوقف الطلب لو الإرسال فشل.
+async function emailParty(userId, subject, text) {
+  try {
+    const row = await prep('SELECT name, email, email_alerts FROM users WHERE id = ?').get(userId);
+    if (!row || !row.email) return;
+    if (row.email_alerts != null && Number(row.email_alerts) === 0) return;
+    const out = await sendMail({ to: row.email, subject, text: `${text}\n\n— Sro Market\n${APP_URL}` });
+    if (!out.ok) console.error('email alert not sent', userId, out.reason, out.status || '', String(out.body || '').slice(0, 140));
+  } catch (error) {
+    console.error('email alert failed', String(error && error.message));
   }
 }
 
@@ -1143,6 +1168,10 @@ async function handleApi(req, res, pathname) {
       .run(code, offer.id, offer.kind, offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod);
     await prep("UPDATE order_requests SET status = 'accepted', order_id = ? WHERE id = ?").run(info.rows[0].id, request.id);
     const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
+    void emailParty(request.requester_id, `أوردرك ${code} اتفتح`,
+      `صاحب الإعلان وافق على طلبك.\nرقم الأوردر: ${code}\nالسيرفر: ${offer.server}\nالكمية: ${request.amount.toLocaleString('en-US')} سلك\n`
+      + `القيمة: ${dealPrice} ${reqCurrency === 'USD' ? 'دولار' : 'جنيه'}\nالوسيط: ${middle.name}\n\n`
+      + 'افتح التطبيق واتابع خطوات الأوردر.');
     return json(res, 200, { order: orderView(row, user), status: 'accepted' });
   }
 
@@ -1193,6 +1222,10 @@ async function handleApi(req, res, pathname) {
     if (duplicate) return json(res, 400, { error: 'عندك طلب مستني موافقة صاحب الإعلان بالفعل.' });
     const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency) VALUES(?,?,?,?,?,?,?,?) RETURNING id')
       .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency);
+    void emailParty(offer.user_id, `طلب جديد على إعلانك — ${offer.server}`,
+      `${user.name} طلب ${wanted.toLocaleString('en-US')} سلك من إعلانك على سيرفر ${offer.server}.\n`
+      + `قيمة الصفقة: ${dealPrice} ${currency === 'USD' ? 'دولار (Binance)' : 'جنيه (فودافون كاش)'}.\n`
+      + 'افتح التطبيق من «طلباتي» توافق أو ترفض. الأوردر مش هيتفتح غير لما توافق.');
     return json(res, 200, { request: { id: Number(info.rows[0].id), status: 'pending', amount: wanted, price: dealPrice } });
   }
 
@@ -1261,6 +1294,16 @@ async function handleApi(req, res, pathname) {
     for (const id of others) {
       await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)')
         .run(id, 'warn', `اتفتح نزاع على أوردر ${row.code} بسبب: ${reason}. المسؤول هيراجعه.`, now());
+      void emailParty(id, `نزاع مفتوح على أوردر ${row.code}`,
+        `${user.name} فتح نزاع على الأوردر ${row.code} بسبب: ${reason}.\n`
+        + 'الأوردر متوقف لحد ما المسؤول يراجعه. تقدر تكتب موقفك في شات الأوردر.');
+    }
+    const adminRows = await prep("SELECT id FROM users WHERE role = 'middle'").all();
+    for (const a of adminRows) {
+      void emailParty(a.id, `نزاع جديد على أوردر ${row.code}`,
+        `${user.name} فتح نزاع على الأوردر ${row.code} بسبب: ${reason}.\n`
+        + (details ? `التفاصيل: ${details}\n` : '')
+        + 'افتح التطبيق من «النزاعات» وقرر: رجّع الأوردر زي ما كان أو الغيه.');
     }
     return json(res, 200, { ok: true });
   }
@@ -1305,6 +1348,9 @@ async function handleApi(req, res, pathname) {
     for (const id of [order.seller_id, order.buyer_id, order.middle_id]) {
       await prep('INSERT INTO notices(user_id, kind, body, created_at) VALUES(?,?,?,?)')
         .run(id, action === 'cancel' ? 'warn' : 'info', `نزاع أوردر ${order.code} اتحل: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.`, now());
+      void emailParty(id, `نزاع أوردر ${order.code} اتحل`,
+        `المسؤول حسم النزاع على الأوردر ${order.code}: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.\n`
+        + (action === 'cancel' ? 'الكمية رجعت للإعلان.' : 'الأوردر رجع لحالته اللي كان عليها قبل النزاع.'));
     }
     return json(res, 200, { ok: true, orderStatus: nextStatus });
   }
@@ -1344,6 +1390,12 @@ async function handleApi(req, res, pathname) {
     if (target === 'canceled') {
       await prep('UPDATE offers SET remaining = LEAST(amount, COALESCE(remaining, amount) + ?) WHERE id = ?').run(row.amount, row.offer_id);
     }
+    for (const id of [row.seller_id, row.buyer_id, row.middle_id].filter((x) => x !== user.id)) {
+      void emailParty(id, `أوردر ${row.code}: ${STATUS_AR[target] || target}`,
+        `حالة الأوردر ${row.code} بقت: ${STATUS_AR[target] || target}.\n`
+        + `السيرفر ${row.server} — ${Number(row.amount).toLocaleString('en-US')} سلك.\n\n`
+        + 'افتح التطبيق تشوف التفاصيل والخطوة الجاية.');
+    }
     const updated = await prep(`${orderSelect} WHERE o.id = ?`).get(row.id);
     return json(res, 200, { order: orderView(updated, user) });
   }
@@ -1381,11 +1433,14 @@ async function handleApi(req, res, pathname) {
     const lang = body.lang == null ? null : String(body.lang);
     if (theme !== null && !['dark', 'light'].includes(theme)) return json(res, 400, { error: 'ثيم غير معروف.' });
     if (lang !== null && !['ar', 'en', 'tr'].includes(lang)) return json(res, 400, { error: 'لغة غير معروفة.' });
+    const alerts = body.emailAlerts == null ? null : !!body.emailAlerts;
     if (theme) await prep('UPDATE users SET theme = ? WHERE id = ?').run(theme, user.id);
     if (lang) await prep('UPDATE users SET lang = ? WHERE id = ?').run(lang, user.id);
+    if (alerts !== null) await prep('UPDATE users SET email_alerts = ? WHERE id = ?').run(alerts ? 1 : 0, user.id);
     const next = { ...user };
     if (theme) next.theme = theme;
     if (lang) next.lang = lang;
+    if (alerts !== null) next.emailAlerts = alerts;
     return json(res, 200, { user: next });
   }
 
