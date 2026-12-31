@@ -1464,6 +1464,7 @@ function orderView() {
     ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${moneyIn(order.fee, order.currency)} وصافي البايع ${moneyIn(order.netToSeller, order.currency)}.</p>` : ''}
     ${order.status !== 'done' && order.status !== 'canceled'
       ? `<div class="actions"><button class="btn ghost" data-status="canceled">إلغاء الأوردر</button></div>` : ''}
+    ${order.status === 'done' ? `<div class="actions"><a class="btn" href="/r/${encodeURIComponent(order.code)}" target="_blank" rel="noopener">إيصال الأوردر</a><button class="btn ghost" data-share-receipt="${esc(order.code)}">شارك الإيصال</button></div>` : ''}
     ${ratingBlock(order, mine)}
     ${chatBlock()}
     <div class="actions"><button class="btn" data-go="orders">كل الأوردرات</button></div>`;
@@ -2110,6 +2111,12 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.shareReceipt) {
+    const url = `${location.origin}/r/${encodeURIComponent(target.dataset.shareReceipt)}`;
+    if (navigator.share) navigator.share({ title: 'إيصال أوردر · Sro Market', url }).catch(() => {});
+    else navigator.clipboard.writeText(url).then(() => toast('لينك الإيصال اتنسخ.')).catch(() => toast(url));
     return;
   }
   if (target.dataset.rateStar) {
