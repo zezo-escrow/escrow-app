@@ -2619,7 +2619,7 @@ async function servePublicPage(req, res, pathname) {
     return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/r/${encodeURIComponent(row.code)}`, body })) || true;
   }
 
-  if (pathname === '/privacy' && method === 'GET') {
+  if (pathname === '/privacy' || pathname === '/privacy/') {
     const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
     const body = `<div class="card">${PRIVACY_BODY}</div><a class="ghost" href="/">رجوع للتطبيق</a>`;
     return send(200, pageShell({ title: 'سياسة الخصوصية · Sro Market', description: 'إيه البيانات اللي بنحفظها في Sro Market، ومين بيشوفها، وإزاي تحذف حسابك.', image: `${base}/og.png`, url: `${base}/privacy`, body })) || true;
