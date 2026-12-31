@@ -1922,6 +1922,45 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/market/stats' && method === 'GET') {
+    const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS silk FROM orders WHERE status = 'done'");
+    const egp = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND COALESCE(currency,'EGP') = 'EGP'");
+    const usd = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND currency = 'USD'");
+    const ads = await one('SELECT COUNT(*) AS n FROM offers WHERE COALESCE(paused,0) = 0 AND COALESCE(remaining, amount) > 0');
+    const people = await one('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL');
+    const servers = await one('SELECT COUNT(DISTINCT server) AS n FROM offers WHERE COALESCE(paused,0) = 0');
+    const ratings = await one('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings');
+    const comm = await one("SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries WHERE kind = 'commission' AND currency = 'EGP'");
+    return json(res, 200, {
+      orders: Number(done.n || 0),
+      silkTraded: Number(done.silk || 0),
+      volumeEGP: Number(egp.v || 0),
+      volumeUSD: Number(usd.v || 0),
+      liveAds: Number(ads.n || 0),
+      accounts: Number(people.n || 0),
+      servers: Number(servers.n || 0),
+      ratings: Number(ratings.n || 0),
+      ratingAvg: ratings.avg == null ? null : Math.round(Number(ratings.avg) * 10) / 10,
+      commissionEGP: Number(comm.v || 0),
+    });
+  }
+
+  const reviewsMatch = pathname.match(/^\/api\/users\/(\d+)\/reviews$/);
+  if (reviewsMatch && method === 'GET') {
+    const id = Number(reviewsMatch[1]);
+    const rows = await prep(`
+      SELECT r.stars, r.comment, r.created_at, u.name AS rater_name, o.code
+      FROM ratings r LEFT JOIN users u ON u.id = r.rater_id LEFT JOIN orders o ON o.id = r.order_id
+      WHERE r.ratee_id = ? ORDER BY r.id DESC LIMIT 50
+    `).all(id);
+    const sum = await one('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings WHERE ratee_id = ?', [id]);
+    return json(res, 200, {
+      count: Number(sum.n || 0),
+      avg: sum.avg == null ? null : Math.round(Number(sum.avg) * 10) / 10,
+      reviews: rows.map((r) => ({ stars: Number(r.stars), comment: r.comment || '', createdAt: r.created_at, rater: r.rater_name || 'مستخدم', code: r.code || null })),
+    });
+  }
+
   if (pathname === '/api/track' && method === 'GET') {
     const code = String(new URL(req.url, 'http://x').searchParams.get('code') || '').trim().toUpperCase();
     if (!/^ZM-[A-Z0-9]{4}$/.test(code)) return json(res, 400, { error: 'اكتب كود الأوردر زي ZM-AB12.' });
@@ -2653,45 +2692,6 @@ async function servePublicPage(req, res, pathname) {
       <a class="cta" href="/">افتح التطبيق</a>
     </div>${copyScript}`;
     return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/r/${encodeURIComponent(row.code)}`, body })) || true;
-  }
-
-  if (pathname === '/api/market/stats' && method === 'GET') {
-    const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS silk FROM orders WHERE status = 'done'");
-    const egp = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND COALESCE(currency,'EGP') = 'EGP'");
-    const usd = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND currency = 'USD'");
-    const ads = await one('SELECT COUNT(*) AS n FROM offers WHERE COALESCE(paused,0) = 0 AND COALESCE(remaining, amount) > 0');
-    const people = await one('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL');
-    const servers = await one('SELECT COUNT(DISTINCT server) AS n FROM offers WHERE COALESCE(paused,0) = 0');
-    const ratings = await one('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings');
-    const comm = await one("SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries WHERE kind = 'commission' AND currency = 'EGP'");
-    return json(res, 200, {
-      orders: Number(done.n || 0),
-      silkTraded: Number(done.silk || 0),
-      volumeEGP: Number(egp.v || 0),
-      volumeUSD: Number(usd.v || 0),
-      liveAds: Number(ads.n || 0),
-      accounts: Number(people.n || 0),
-      servers: Number(servers.n || 0),
-      ratings: Number(ratings.n || 0),
-      ratingAvg: ratings.avg == null ? null : Math.round(Number(ratings.avg) * 10) / 10,
-      commissionEGP: Number(comm.v || 0),
-    });
-  }
-
-  const reviewsMatch = pathname.match(/^\/api\/users\/(\d+)\/reviews$/);
-  if (reviewsMatch && method === 'GET') {
-    const id = Number(reviewsMatch[1]);
-    const rows = await prep(`
-      SELECT r.stars, r.comment, r.created_at, u.name AS rater_name, o.code
-      FROM ratings r LEFT JOIN users u ON u.id = r.rater_id LEFT JOIN orders o ON o.id = r.order_id
-      WHERE r.ratee_id = ? ORDER BY r.id DESC LIMIT 50
-    `).all(id);
-    const sum = await one('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings WHERE ratee_id = ?', [id]);
-    return json(res, 200, {
-      count: Number(sum.n || 0),
-      avg: sum.avg == null ? null : Math.round(Number(sum.avg) * 10) / 10,
-      reviews: rows.map((r) => ({ stars: Number(r.stars), comment: r.comment || '', createdAt: r.created_at, rater: r.rater_name || 'مستخدم', code: r.code || null })),
-    });
   }
 
   if (pathname === '/privacy' || pathname === '/privacy/') {
