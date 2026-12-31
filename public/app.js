@@ -40,6 +40,9 @@ const state = {
   removePhoto: false,
   lang: 'ar',
   theme: 'dark',
+  item: 'all',
+  newItem: 'silk',
+  goldUnit: 'b',
   error: '',
   busy: false,
 };
@@ -72,8 +75,23 @@ const payBadges = (list) => (list && list.length
   ? `<div class="pay-badges">${list.map((m) => `<span class="pay-badge">${PAY_LABEL[m] || m}</span>`).join('')}</div>`
   : '');
 const silk = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang === 'ar' ? 'سلك' : 'silk'}`;
+// الأصناف: السلك بالـ1k، والجولد بالـ1b. كمية الجولد بتتخزن بالمليون (100m = 100، 1b = 1000).
+const itemOf = (value) => (value === 'gold' ? 'gold' : 'silk');
+const itemLabel = (item) => (itemOf(item) === 'gold' ? (state.lang === 'ar' ? 'جولد' : 'gold') : (state.lang === 'ar' ? 'سلك' : 'silk'));
+const perLabel = (item) => (itemOf(item) === 'gold' ? '1b' : '1k');
+const qtyStep = (item) => (itemOf(item) === 'gold' ? 100 : 1000);
+const qtyText = (item, value, withUnit = true) => {
+  const n = Number(value) || 0;
+  if (itemOf(item) === 'gold') {
+    const txt = n < 1000
+      ? `${n.toLocaleString('en-US')}m`
+      : `${(Math.round(n / 10) / 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}b`;
+    return withUnit ? `${txt} ${itemLabel('gold')}` : txt;
+  }
+  return withUnit ? `${n.toLocaleString('en-US')} ${itemLabel('silk')}` : n.toLocaleString('en-US');
+};
 const dayOf = (iso) => new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long' }).format(new Date(iso));
-const kindLabel = (kind) => (kind === 'buy' ? 'بيشتري سلك' : 'بيبيع سلك');
+const kindLabel = (kind, item) => (kind === 'buy' ? `بيشتري ${itemLabel(item)}` : `بيبيع ${itemLabel(item)}`);
 
 function timeAgo(iso) {
   const diff = Date.now() - new Date(iso).getTime();
@@ -375,6 +393,22 @@ function unitOf(offer) {
   return Math.round((offer.price / offer.amount) * 1000);
 }
 
+function qtyOptions(offer, available) {
+  const item = itemOf(offer.item);
+  const cur = orderCur(offer);
+  const unit = unitFor(offer, cur);
+  const step = qtyStep(item);
+  const count = Math.floor(available / step);
+  const shown = Math.min(count, item === 'gold' ? 200 : count);
+  const out = [];
+  for (let i = 1; i <= shown; i += 1) {
+    const q = i * step;
+    out.push(`<option value="${q}">${qtyText(item, q, false)} · ${moneyIn((q / 1000) * unit, cur)}</option>`);
+  }
+  if (shown < count) out.push(`<option value="${available}">${qtyText(item, available, false)} · ${moneyIn((available / 1000) * unit, cur)}</option>`);
+  return out.join('');
+}
+
 function kOf(qty) {
   return `${Math.round(qty / 1000).toLocaleString('en-US')}k`;
 }
@@ -401,13 +435,13 @@ function listingCard(offer) {
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
-      <span class="listing-amount">${silk(available)}</span>
+      <span class="listing-amount">${qtyText(offer.item, available)}${itemOf(offer.item) === 'gold' ? '<span class="item-tag">جولد</span>' : ''}</span>
       <span class="listing-price">${(offer.payments || []).length
-        ? (offer.payments || []).map((m) => `<bdi class="price-chunk">${moneyIn(unitFor(offer, CUR_OF[m]), CUR_OF[m])}<span class="per-k"> / 1k</span></bdi>`).join(' <span class="price-sep">·</span> ')
-        : `<bdi class="price-chunk">${money(unit)}<span class="per-k"> / 1k</span></bdi>`}</span>
-      <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
+        ? (offer.payments || []).map((m) => `<bdi class="price-chunk">${moneyIn(unitFor(offer, CUR_OF[m]), CUR_OF[m])}<span class="per-k"> / ${perLabel(offer.item)}</span></bdi>`).join(' <span class="price-sep">·</span> ')
+        : `<bdi class="price-chunk">${money(unit)}<span class="per-k"> / ${perLabel(offer.item)}</span></bdi>`}</span>
+      <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind, offer.item))}</span>
       ${payBadges(offer.payments)}
-      <span class="listing-meta seller-line">${offer.sellerPhoto ? `<img class="mini-avatar" src="${esc(offer.sellerPhoto)}" alt="" />` : ''}${partial ? `متبقي من ${Number(offer.amount).toLocaleString('en-US')} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
+      <span class="listing-meta seller-line">${offer.sellerPhoto ? `<img class="mini-avatar" src="${esc(offer.sellerPhoto)}" alt="" />` : ''}${partial ? `متبقي من ${qtyText(offer.item, offer.amount, false)} · ` : ''}${esc(offer.seller)} · ${esc(timeAgo(offer.createdAt))}</span>
       ${offer.sellerLastSeen ? `<span class="listing-meta">${presenceDot(offer.sellerLastSeen)}</span>` : ''}
     </span>
   </button>`;
@@ -424,6 +458,7 @@ function matches(offer) {
   if (offer.paused) return false;
   if (offer.soldOut || availableOf(offer) <= 0) return false;
   if (state.kind !== 'all' && offer.kind !== state.kind) return false;
+  if (state.item && state.item !== 'all' && itemOf(offer.item) !== state.item) return false;
   const cur = state.currency || 'all';
   if (cur !== 'all') {
     const need = cur === 'USD' ? 'binance' : 'vodafone';
@@ -439,9 +474,12 @@ function matches(offer) {
 function filterBar() {
   const servers = [...new Set(state.offers.map((o) => o.server))];
   return `<div class="filters">
-    <button class="fchip ${state.kind === 'all' ? 'on' : ''}" data-filter-kind="all">الكل</button>
-    <button class="fchip ${state.kind === 'sell' ? 'on' : ''}" data-filter-kind="sell">بيع سلك</button>
-    <button class="fchip ${state.kind === 'buy' ? 'on' : ''}" data-filter-kind="buy">شراء سلك</button>
+    <button class="fchip ${state.item === 'all' ? 'on' : ''}" data-filter-item="all">كل الأصناف</button>
+    <button class="fchip ${state.item === 'silk' ? 'on' : ''}" data-filter-item="silk">سلك</button>
+    <button class="fchip ${state.item === 'gold' ? 'on' : ''}" data-filter-item="gold">جولد</button>
+    <button class="fchip ${state.kind === 'all' ? 'on' : ''}" data-filter-kind="all">بيع وشراء</button>
+    <button class="fchip ${state.kind === 'sell' ? 'on' : ''}" data-filter-kind="sell">بيع</button>
+    <button class="fchip ${state.kind === 'buy' ? 'on' : ''}" data-filter-kind="buy">شراء</button>
     ${servers.map((server) => `<button class="fchip ${state.server === server ? 'on' : ''}" data-filter-server="${esc(server)}">${esc(server)}</button>`).join('')}
   </div>`;
 }
@@ -1068,8 +1106,9 @@ function settingsView() {
         : `<p class="info-note">التطبيق بيبلّغك في الخلفية عن طلبات جديدة، أوردرات مستنية وساطتك، وتغيير حالة أوردراتك — حتى لو التطبيق مقفول.</p>
            <div class="fact-line"><span>الحالة</span><b>${nativeNotifOn() ? 'مفتوحة' : 'مقفولة'}</b></div>
            <div class="actions">${nativeNotifOn()
-             ? `<button class="btn" data-notif-settings="1">إعدادات إشعارات التطبيق</button>`
-             : `<button class="btn primary" data-enable-notif="1">شغّل الإشعارات</button><button class="btn ghost" data-notif-settings="1">إعدادات الإشعارات</button>`}</div>`}
+             ? `<button class="btn primary" data-notif-test="1">جرّب الإشعار</button><button class="btn ghost" data-notif-settings="1">إعدادات إشعارات التطبيق</button>`
+             : `<button class="btn primary" data-enable-notif="1">شغّل الإشعارات</button><button class="btn ghost" data-notif-settings="1">إعدادات الإشعارات</button>`}</div>
+           <p class="info-note">لو مفيش إشعار وصلك، دوس «جرّب الإشعار» وتأكد إن إشعارات SRO MARKET مسموحة من إعدادات الموبايل.</p>`}
     </section>
     ${state.me?.email ? `<section class="info-card">
       <h3 class="info-title">تنبيهات الإيميل</h3>
@@ -1215,6 +1254,8 @@ async function loadSupport() {
 
 function newOfferView() {
   const edit = state.editing || null;
+  const formItem = edit ? itemOf(edit.item) : itemOf(state.newItem);
+  const per = perLabel(formItem);
   if (!state.payments || !state.payments.length) state.payments = edit ? (edit.payments || []) : ['vodafone', 'binance'];
   const photoSrc = state.photo || (edit && !state.removePhoto ? edit.photoUrl : null);
   return `${header()}
@@ -1222,12 +1263,16 @@ function newOfferView() {
     <h2>${edit ? 'عدّل الإعلان' : 'أضف إعلان'}</h2>
     <p class="muted">${edit
       ? 'عدّل اللي انت عايزه واحفظ. الكمية اللي هتكتبها هي المتاح دلوقتي زي ما هي. الأوردرات اللي مفتوحة بتحتفظ بالسعر اللي اتفق عليه وقتها.'
-      : 'الإعلان ممكن يكون بيع سلك أو شراء سلك، وصورة اختيارية بتفرق في الشكل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء في كل سيرفر.'}</p>
+      : 'الإعلان ممكن يكون بيع أو شراء، سلك أو جولد، وصورة اختيارية بتفرق في الشكل. كل حساب مسموح له بإعلان واحد بيع وواحد شراء لكل صنف في كل سيرفر.'}</p>
     ${edit
-      ? `<div class="fact-line"><span>النوع</span><b>${esc(kindLabel(edit.kind))}</b></div>`
-      : `<div class="seg" id="kindSeg">
-      <button class="on" data-kind="sell">بيبيع سلك</button>
-      <button data-kind="buy">بيشتري سلك</button>
+      ? `<div class="fact-line"><span>النوع</span><b>${esc(kindLabel(edit.kind, formItem))}</b></div>`
+      : `<div class="seg" id="itemSeg">
+      <button class="${formItem === 'silk' ? 'on' : ''}" data-item="silk">سلك</button>
+      <button class="${formItem === 'gold' ? 'on' : ''}" data-item="gold">جولد</button>
+    </div>
+    <div class="seg" id="kindSeg">
+      <button class="on" data-kind="sell">بيبيع ${esc(itemLabel(formItem))}</button>
+      <button data-kind="buy">بيشتري ${esc(itemLabel(formItem))}</button>
     </div>`}
     <form id="offerForm">
       <div class="photo-pick">
@@ -1239,17 +1284,30 @@ function newOfferView() {
       <div class="field"><label for="server">السيرفر</label>${state.servers.length
         ? `<select id="server" name="server" required>${state.servers.map((name) => `<option value="${esc(name)}" ${edit && edit.server === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>`
         : `<input id="server" name="server" placeholder="اكتب اسم السيرفر" value="${esc(edit ? edit.server : '')}" required />`}</div>
-      <div class="field"><label for="amount">${edit ? 'الكمية المتاحة، سلك' : 'الكمية، سلك'}</label>
-        <input id="amount" name="amount" inputmode="numeric" step="1000" placeholder="1000 · 2000 · 3000" value="${edit ? availableOf(edit) : ''}" required />
+      <div class="field" id="silkQtyField" ${formItem === 'gold' ? 'hidden' : ''}><label for="amount">${edit ? 'الكمية المتاحة' : 'الكمية'} ${formItem === 'gold' ? '' : '، سلك'}</label>
+        <input id="amount" name="amount" inputmode="numeric" step="1000" placeholder="1000 · 2000 · 3000" value="${edit && formItem === 'silk' ? availableOf(edit) : ''}" />
         <p class="info-note">مضاعفات 1k بس: 1k، 2k، 3k وهكذا.</p>
         <p class="error" id="amountHint" hidden>الكمية لازم تكون مضاعفات 1k (1000، 2000، 3000...).</p>
       </div>
+      <div class="field" id="goldQtyField" ${formItem === 'gold' ? '' : 'hidden'}>
+        <label for="amountGold">${edit ? 'الكمية المتاحة' : 'الكمية'}، جولد</label>
+        <div class="qty-pair">
+          <input id="amountGold" inputmode="decimal" placeholder="1" value="${edit && formItem === 'gold' ? (availableOf(edit) / 1000) : ''}" />
+          <div class="seg small" id="goldUnitSeg">
+            <button type="button" data-gold-unit="m" class="${state.goldUnit === 'm' ? 'on' : ''}">m</button>
+            <button type="button" data-gold-unit="b" class="${state.goldUnit === 'b' ? 'on' : ''}">b</button>
+          </div>
+        </div>
+        <p class="info-note">الوحدة 100m: 100m، 200m … 900m، وبعدها 1b، 1.1b، 1.2b…</p>
+        <p class="info-note" id="goldQtyHint"></p>
+        <p class="error" id="goldQtyError" hidden>كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).</p>
+      </div>
       <div class="field pay-price" id="priceEgpField" ${(state.payments || []).includes('vodafone') ? '' : 'hidden'}>
-        <label for="price">سعر الـ1k، جنيه</label>
+        <label for="price">سعر الـ${per}، جنيه</label>
         <input id="price" name="price" inputmode="numeric" value="${edit ? unitOf(edit) : ''}" />
       </div>
       <div class="field pay-price" id="priceUsdField" ${(state.payments || []).includes('binance') ? '' : 'hidden'}>
-        <label for="priceUsd">سعر الـ1k، دولار</label>
+        <label for="priceUsd">سعر الـ${per}، دولار</label>
         <input id="priceUsd" name="priceUsd" inputmode="decimal" value="${edit && edit.unitPriceUsd ? edit.unitPriceUsd : ''}" />
       </div>
       <div class="field">
@@ -1404,14 +1462,17 @@ function offerView() {
   if (!offer) return `${header()}<p class="muted">اختار إعلان الأول.</p>`;
   const mine = offer.ownerId === state.me?.id;
   const available = availableOf(offer);
+  const oItem = itemOf(offer.item);
+  const per = perLabel(oItem);
   return `${header()}
-    <h2>${esc(kindLabel(offer.kind))} · ${esc(offer.server)}</h2>
+    <h2>${esc(kindLabel(offer.kind, oItem))} · ${esc(offer.server)}</h2>
     ${offer.photoUrl ? `<div class="offer-photo"><img src="${esc(offer.photoUrl)}" alt="صورة الإعلان" /></div>` : ''}
     <dl class="facts">
       <div><dt>السيرفر</dt><dd>${esc(offer.server)}</dd></div>
-      <div><dt>الكمية المتاحة</dt><dd>${silk(available)} (${kOf(available)})</dd></div>
-      ${(offer.payments || []).includes('vodafone') || !(offer.payments || []).length ? `<div><dt>سعر الـ1k (جنيه)</dt><dd>${moneyIn(unitOf(offer), 'EGP')}</dd></div>` : ''}
-      ${(offer.payments || []).includes('binance') ? `<div><dt>سعر الـ1k (دولار)</dt><dd>${moneyIn(offer.unitPriceUsd || 0, 'USD')}</dd></div>` : ''}
+      <div><dt>الصنف</dt><dd>${esc(itemLabel(oItem))}</dd></div>
+      <div><dt>الكمية المتاحة</dt><dd>${qtyText(oItem, available)}</dd></div>
+      ${(offer.payments || []).includes('vodafone') || !(offer.payments || []).length ? `<div><dt>سعر الـ${per} (جنيه)</dt><dd>${moneyIn(unitOf(offer), 'EGP')}</dd></div>` : ''}
+      ${(offer.payments || []).includes('binance') ? `<div><dt>سعر الـ${per} (دولار)</dt><dd>${moneyIn(offer.unitPriceUsd || 0, 'USD')}</dd></div>` : ''}
       <div><dt>صاحب الإعلان</dt><dd><a class="linklike" href="/u/${encodeURIComponent(offer.seller || '')}">${esc(offer.seller)}</a></dd></div>
       <div><dt>تقييماته</dt><dd><button class="linklike" data-reviews="${offer.ownerId}" data-reviews-name="${esc(offer.seller || '')}">شوف تقييمات البايع</button></dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
@@ -1431,7 +1492,7 @@ function offerView() {
     </div>
     ${mine ? '' : `<div class="actions"><button class="btn ghost" data-report-offer="${offer.id}">بلّغ عن الإعلان</button></div>`}
     ${mine
-      ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${silk(available)}، والأصل ${silk(offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
+      ? `<div class="note">ده إعلانك.${available < offer.amount ? ` فاضل ${qtyText(oItem, available)}، والأصل ${qtyText(oItem, offer.amount)}.` : ' مستني حد يفتح عليه أوردر.'}</div>
       <div class="actions">
         <button class="btn" data-edit-offer="${offer.id}">عدّل الإعلان</button>
         <button class="btn danger" data-delete-offer="${offer.id}">امسح الإعلان</button>
@@ -1455,8 +1516,8 @@ function offerView() {
           </div>
         </div>` : ''}
         <div class="field">
-          <label for="orderQty">عايز كام؟ (المتاح ${kOf(available)})</label>
-          <select id="orderQty">${Array.from({ length: Math.floor(available / 1000) }, (_, i) => i + 1).map((k) => `<option value="${k * 1000}">${k.toLocaleString('en-US')}k · ${moneyIn(k * unitFor(offer, orderCur(offer)), orderCur(offer))}</option>`).join('')}</select>
+          <label for="orderQty">عايز كام؟ (المتاح ${qtyText(oItem, available)})</label>
+          <select id="orderQty">${qtyOptions(offer, available)}</select>
         </div>
         <div class="fee-calc" id="orderTotal"></div>
         ${walletPayBlock(offer)}
@@ -1494,10 +1555,10 @@ function ordersList(items) {
   return items.map((order) => `
     <button class="card" data-order="${order.id}">
       <span class="row">
-        <span class="title">${esc(order.code)} · ${silk(order.amount)}</span>
+        <span class="title">${esc(order.code)} · ${qtyText(order.item, order.amount)}</span>
         <span class="${order.status === 'done' ? 'price' : 'status'}">${STATUS_LABEL[order.status]}</span>
       </span>
-      <span class="meta">${esc(order.server)} · ${moneyIn(order.price, order.currency)} · ${esc(kindLabel(order.kind))}</span>
+      <span class="meta">${esc(order.server)} · ${moneyIn(order.price, order.currency)} · ${esc(kindLabel(order.kind, order.item))}</span>
     </button>`).join('');
 }
 
@@ -1519,7 +1580,7 @@ function myOrderCard(order) {
   const active = order.status !== 'done' && order.status !== 'canceled';
   return `<button class="card" data-order="${order.id}">
     <span class="row">
-      <span class="title">${esc(order.code)} · ${silk(order.amount)}</span>
+      <span class="title">${esc(order.code)} · ${qtyText(order.item, order.amount)}</span>
       <span class="${active ? 'status' : 'price'}">${STATUS_LABEL[order.status]}</span>
     </span>
     <span class="meta">${esc(order.server)} · ${moneyIn(order.price, order.currency)} · <span class="role-tag">${esc(roleLabel(order))}</span></span>
@@ -1534,12 +1595,12 @@ function offerNoOrderCard(offer, hasOrder) {
   return `<button class="listing" data-offer="${offer.id}">
     ${thumb(offer)}
     <span class="listing-body">
-      <span class="listing-amount">${silk(left)}</span>
+      <span class="listing-amount">${qtyText(offer.item, left)}</span>
       <span class="listing-price">${(offer.payments || []).length
-        ? (offer.payments || []).map((m) => `${moneyIn(unitFor(offer, CUR_OF[m]), CUR_OF[m])}<span class="per-k"> / 1k</span>`).join(' · ')
-        : `${money(unitOf(offer))} <span class="per-k">/ 1k</span>`}</span>
-      <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind))}</span>
-      <span class="listing-meta">${partial ? `فاضل من ${silk(offer.amount)}` : 'الكمية كاملة'} · ${hasOrder ? 'عليه أوردر' : 'مفيش عليه أوردر'}</span>
+        ? (offer.payments || []).map((m) => `${moneyIn(unitFor(offer, CUR_OF[m]), CUR_OF[m])}<span class="per-k"> / ${perLabel(offer.item)}</span>`).join(' · ')
+        : `${money(unitOf(offer))} <span class="per-k">/ ${perLabel(offer.item)}</span>`}</span>
+      <span class="listing-meta">${esc(offer.server)} · ${esc(kindLabel(offer.kind, offer.item))}</span>
+      <span class="listing-meta">${partial ? `فاضل من ${qtyText(offer.item, offer.amount, false)}` : 'الكمية كاملة'} · ${hasOrder ? 'عليه أوردر' : 'مفيش عليه أوردر'}</span>
     </span>
   </button>`;
 }
@@ -1557,7 +1618,7 @@ function requestsBlock() {
       <div class="card static rows">${incoming.map((r) => `
         <div class="row-item static">
           <span class="row-body">
-            <span class="row-title"><bdi>${esc(r.requester.name)}</bdi> عايز ${silk(r.amount)} على <bdi>${esc(r.server)}</bdi></span>
+            <span class="row-title"><bdi>${esc(r.requester.name)}</bdi> عايز ${qtyText(r.item, r.amount)} على <bdi>${esc(r.server)}</bdi></span>
             <span class="row-sub">${moneyIn(r.price, r.currency)} · ${(r.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</span>
             <span class="row-sub">بالموافقة انت موافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>.</span>
             <span class="req-actions">
@@ -1572,7 +1633,7 @@ function requestsBlock() {
       <div class="card static rows">${outgoing.map((r) => `
         <div class="row-item static">
           <span class="row-body">
-            <span class="row-title">${silk(r.amount)} على <bdi>${esc(r.server)}</bdi> · <bdi>${esc(r.owner.name)}</bdi></span>
+            <span class="row-title">${qtyText(r.item, r.amount)} على <bdi>${esc(r.server)}</bdi> · <bdi>${esc(r.owner.name)}</bdi></span>
             <span class="row-sub">مستني موافقة صاحب الإعلان · ${moneyIn(r.price, r.currency)}</span>
           </span>
         </div>`).join('')}</div>` : ''}`;
@@ -1621,14 +1682,15 @@ function orderView() {
   return `${header()}
     <h2>أوردر ${esc(order.code)}</h2>
     <p class="code" dir="ltr">${esc(order.code)}</p>
-    <p class="muted">${esc(kindLabel(order.kind))} · ${esc(order.server)} · اتفتح ${dayOf(order.createdAt)}</p>
+    <p class="muted">${esc(kindLabel(order.kind, order.item))} · ${esc(order.server)} · اتفتح ${dayOf(order.createdAt)}</p>
     <ol class="steps">
       ${order.status === 'canceled'
         ? '<li class="done"><span class="dot"></span><span>الأوردر ملغي</span></li>'
         : STATUS_STEPS.map((step, index) => `<li class="${index <= stepIndex ? 'done' : ''}"><span class="dot"></span><span>${step.label}</span></li>`).join('')}
     </ol>
     <dl class="facts">
-      <div><dt>الكمية</dt><dd>${silk(order.amount)} (${kOf(order.amount)})</dd></div>
+      <div><dt>الصنف</dt><dd>${esc(itemLabel(order.item))}</dd></div>
+      <div><dt>الكمية</dt><dd>${qtyText(order.item, order.amount)}</dd></div>
       <div><dt>السعر</dt><dd>${moneyIn(order.price, order.currency)}</dd></div>
       <div><dt>العمولة (${order.feePct} بالميّة)</dt><dd>${moneyIn(order.fee, order.currency)}</dd></div>
       <div><dt>صافي البايع</dt><dd>${moneyIn(order.netToSeller, order.currency)}</dd></div>
@@ -2129,10 +2191,10 @@ function myAdsView() {
   const paused = mine.filter((o) => o.paused);
   const gone = mine.filter((o) => !o.paused && availableOf(o) <= 0);
   const card = (o) => `<section class="info-card">
-    <h3 class="info-title">${esc(kindLabel(o.kind))} · ${esc(o.server)}</h3>
-    <div class="fact-line"><span>الكمية</span><b>${silk(o.amount)}</b></div>
-    <div class="fact-line"><span>الفاضل</span><b>${silk(availableOf(o))}</b></div>
-    <div class="fact-line"><span>سعر الألف</span><b dir="ltr">${(o.payments || []).length ? (o.payments || []).map((m) => moneyIn(unitFor(o, CUR_OF[m]), CUR_OF[m])).join(' · ') : moneyIn(unitOf(o), 'EGP')}</b></div>
+    <h3 class="info-title">${esc(kindLabel(o.kind, o.item))} · ${esc(o.server)}</h3>
+    <div class="fact-line"><span>الكمية</span><b>${qtyText(o.item, o.amount)}</b></div>
+    <div class="fact-line"><span>الفاضل</span><b>${qtyText(o.item, availableOf(o))}</b></div>
+    <div class="fact-line"><span>سعر الـ${perLabel(o.item)}</span><b dir="ltr">${(o.payments || []).length ? (o.payments || []).map((m) => moneyIn(unitFor(o, CUR_OF[m]), CUR_OF[m])).join(' · ') : moneyIn(unitOf(o), 'EGP')}</b></div>
     <div class="fact-line"><span>الحالة</span><b class="${o.paused ? 'warn-text' : availableOf(o) > 0 ? 'ok-text' : ''}">${o.paused ? 'موقوف' : availableOf(o) > 0 ? 'متاح في السوق' : 'خلص'}</b></div>
     <div class="actions">
       <button class="btn small" data-offer="${o.id}">افتح</button>
@@ -2186,7 +2248,8 @@ function trackView() {
       <h3 class="info-title">أوردر <bdi>${esc(o.code)}</bdi></h3>
       <div class="fact-line"><span>الحالة</span><b>${o.status === 'canceled' ? 'ملغي' : (labels[o.status] || o.status)}</b></div>
       <div class="fact-line"><span>السيرفر</span><b>${esc(o.server)}</b></div>
-      <div class="fact-line"><span>الكمية</span><b>${silk(o.amount)}</b></div>
+      <div class="fact-line"><span>الصنف</span><b>${esc(itemLabel(o.item))}</b></div>
+      <div class="fact-line"><span>الكمية</span><b>${qtyText(o.item, o.amount)}</b></div>
       <div class="fact-line"><span>القيمة</span><b dir="ltr">${moneyIn(o.price, o.currency)}</b></div>
       <div class="fact-line"><span>البايع</span><b>${esc(o.seller)}</b></div>
       <div class="fact-line"><span>المشتري</span><b>${esc(o.buyer)}</b></div>
@@ -2259,6 +2322,7 @@ function statsView() {
     <div class="stats">
       <div class="stat"><span class="n">${s.orders}</span><span class="l">أوردر خلص</span></div>
       <div class="stat"><span class="n">${Number(s.silkTraded).toLocaleString('en-US')}</span><span class="l">سلك اتداول</span></div>
+      <div class="stat"><span class="n">${Number(s.goldTraded || 0) < 1000 ? `${Number(s.goldTraded || 0).toLocaleString('en-US')}m` : `${(Math.round(Number(s.goldTraded || 0) / 10) / 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}b`}</span><span class="l">جولد اتداول</span></div>
       <div class="stat"><span class="n">${s.liveAds}</span><span class="l">إعلان متاح</span></div>
     </div>
     <section class="info-card">
@@ -2365,6 +2429,7 @@ function render() {
   }
   if (state.view === 'account') attachAvatar();
   if (state.view === 'offer') attachQty();
+  if (state.view === 'new') attachGoldQty();
 }
 
 function attachQty() {
@@ -2412,6 +2477,25 @@ function attachAmountGuard() {
   window.__amountOk = check;
 }
 
+function attachGoldQty() {
+  const box = document.getElementById('amountGold');
+  if (!box) return;
+  const hint = document.getElementById('goldQtyHint');
+  const err = document.getElementById('goldQtyError');
+  const check = () => {
+    const raw = Number(box.value);
+    const total = Math.round((Number.isFinite(raw) ? raw : 0) * (state.goldUnit === 'm' ? 1 : 1000));
+    const bad = box.value !== '' && (!Number.isFinite(total) || total < 100 || total % 100 !== 0);
+    if (hint) hint.textContent = Number.isFinite(total) && total >= 100 ? `هتنزل ${qtyText('gold', total, false)}` : '';
+    if (err) err.hidden = !bad;
+    box.classList.toggle('bad', bad);
+    return !bad;
+  };
+  box.addEventListener('input', () => { box.value = box.value.replace(/[^0-9.]/g, ''); check(); });
+  box.addEventListener('change', check);
+  check();
+}
+
 function attachOfferLimit() {
   const note = document.getElementById('limitNote');
   const submit = document.getElementById('offerSubmit');
@@ -2426,9 +2510,11 @@ function attachOfferLimit() {
   const check = () => {
     const server = String(serverBox.value || '').trim().toLowerCase();
     const kind = kindOf();
+    const item = edit ? itemOf(edit.item) : itemOf(state.newItem);
     const clash = (state.offers || []).some((o) => o.ownerId === state.me?.id
       && String(o.server || '').trim().toLowerCase() === server
       && o.kind === kind
+      && itemOf(o.item) === item
       && (!edit || o.id !== edit.id));
     note.hidden = !clash;
     submit.disabled = clash;
@@ -2503,6 +2589,15 @@ function shrink(file) {
   });
 }
 
+const NOTICE_TITLE = {
+  order_request: 'طلب أوردر جديد على إعلانك',
+  admin_order_request: 'طلب أوردر جديد في السوق',
+  middle: 'أوردر مستني وساطتك',
+  order_open: 'أوردر جديد اتفتح',
+  warn: 'رسالة من المسؤول',
+  info: 'تحديث على حسابك',
+};
+
 async function loadAlerts() {
   if (!state.me) {
     state.alerts = { pending: 0, orders: [], requests: 0 };
@@ -2510,12 +2605,16 @@ async function loadAlerts() {
   }
   try {
     const res = await api('/api/alerts');
-    const next = { pending: res.pending || 0, orders: res.orders || [], requests: res.requests || 0, notices: res.notices || 0, lastNotice: res.lastNotice || null };
+    const next = { pending: res.pending || 0, orders: res.orders || [], requests: res.requests || 0, notices: res.notices || 0, lastNotice: res.lastNotice || null, lastNoticeKind: res.lastNoticeKind || null };
     const prev = state.alerts || {};
     if (state.notifOn && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      if (next.requests > (prev.requests || 0)) notifyUser('طلب أوردر جديد', 'فيه حد عايز يفتح أوردر على إعلانك. افتح التطبيق تشوف التفاصيل.');
-      if (next.pending > (prev.pending || 0)) notifyUser('أوردر مستني وساطتك', 'فيه أوردر جديد محتاج تدخل الوسيط.');
-      if (next.notices > (prev.notices || 0) && next.lastNotice) notifyUser('رسالة من المسؤول', next.lastNotice);
+      if (next.notices > (prev.notices || 0) && next.lastNotice) {
+        notifyUser(NOTICE_TITLE[next.lastNoticeKind] || 'رسالة من المسؤول', next.lastNotice);
+      } else if (next.requests > (prev.requests || 0)) {
+        notifyUser('طلب أوردر جديد', 'فيه حد عايز يفتح أوردر على إعلانك. افتح التطبيق تشوف التفاصيل.');
+      } else if (next.pending > (prev.pending || 0)) {
+        notifyUser('أوردر مستني وساطتك', 'فيه أوردر جديد محتاج تدخل الوسيط.');
+      }
     }
     state.alerts = next;
   } catch {
@@ -2569,6 +2668,19 @@ async function enableNotifications() {
   render();
 }
 
+async function registerDevice() {
+  // جوه التطبيق بس: بنسلّم الجهاز توكن طويل عشان فحص الخلفية يشتغل من غير كوكيز.
+  try {
+    if (!window.SroNotif || typeof window.SroNotif.register !== 'function') return;
+    if (state.deviceRegistered || !state.me) return;
+    state.deviceRegistered = true;
+    const { token } = await api('/api/app/device', { method: 'POST' });
+    if (token) window.SroNotif.register(token);
+  } catch (error) {
+    state.deviceRegistered = false;
+  }
+}
+
 async function loadAll() {
   const [offers, serverList] = await Promise.all([api('/api/offers'), api('/api/servers').catch(() => ({ servers: [] }))]);
   state.offers = offers.offers;
@@ -2583,6 +2695,7 @@ async function loadAll() {
   } catch {
     state.orders = [];
   }
+  void registerDevice();
 }
 
 async function loadRequests() {
@@ -2969,6 +3082,27 @@ app.addEventListener('click', async (event) => {
     document.querySelectorAll('#kindSeg button').forEach((b) => b.classList.toggle('on', b === target));
     return;
   }
+  if (target.dataset.item) {
+    state.newItem = itemOf(target.dataset.item);
+    state.error = '';
+    return render();
+  }
+  if (target.dataset.goldUnit) {
+    const to = target.dataset.goldUnit === 'm' ? 'm' : 'b';
+    if (to === state.goldUnit) return;
+    const box = document.getElementById('amountGold');
+    const n = box ? Number(box.value) : NaN;
+    if (box && Number.isFinite(n) && n > 0) box.value = String(to === 'b' ? Math.round((n / 1000) * 1000) / 1000 : Math.round(n * 1000));
+    state.goldUnit = to;
+    document.querySelectorAll('#goldUnitSeg button').forEach((b) => b.classList.toggle('on', b.dataset.goldUnit === to));
+    const hint = document.getElementById('goldQtyHint');
+    if (hint && box) {
+      const raw = Number(box.value);
+      const total = Math.round((Number.isFinite(raw) ? raw : 0) * (to === 'm' ? 1 : 1000));
+      hint.textContent = total >= 100 ? `هتنزل ${qtyText('gold', total, false)}` : '';
+    }
+    return;
+  }
   if (target.dataset.removeAvatar) {
     try {
       const { user } = await api('/api/profile/photo', { method: 'POST', body: { photo: '' } });
@@ -3000,6 +3134,12 @@ app.addEventListener('click', async (event) => {
     state.sort = target.dataset.sort;
     try { localStorage.setItem('sm.sort', state.sort); } catch {}
     document.querySelectorAll('[data-sort]').forEach((b) => b.classList.toggle('on', b.dataset.sort === state.sort));
+    updateList();
+    return;
+  }
+  if (target.dataset.filterItem) {
+    state.item = target.dataset.filterItem;
+    document.querySelectorAll('[data-filter-item]').forEach((b) => b.classList.toggle('on', b === target));
     updateList();
     return;
   }
@@ -3051,6 +3191,22 @@ app.addEventListener('click', async (event) => {
       return;
     }
     enableNotifications();
+    return;
+  }
+  if (target.dataset.notifTest) {
+    if (window.SroNotif && typeof window.SroNotif.test === 'function') {
+      try {
+        window.SroNotif.test();
+        toast('بعتنالك إشعار تجريبي دلوقتي.');
+      } catch (error) {
+        toast('مش قادرين نبعت الإشعار. اتأكد من إذن الإشعارات.');
+      }
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      notifyUser('إشعار تجريبي', 'لو شفت الإشعار ده يبقى التنبيهات شغالة.');
+      toast('بعتنالك إشعار تجريبي.');
+    } else {
+      toast('فعّل إذن الإشعارات الأول.');
+    }
     return;
   }
   if (target.dataset.notifSettings) {
@@ -3126,7 +3282,7 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.reportOffer) {
     const offer = state.selectedOffer;
-    state.report = { type: 'offer', id: Number(target.dataset.reportOffer), reason: '', note: '', label: offer ? `${kindLabel(offer.kind)} · ${offer.server} · ${offer.seller}` : '' };
+    state.report = { type: 'offer', id: Number(target.dataset.reportOffer), reason: '', note: '', label: offer ? `${kindLabel(offer.kind, offer.item)} · ${offer.server} · ${offer.seller}` : '' };
     state.reportError = '';
     go('report');
     return;
@@ -3640,10 +3796,23 @@ app.addEventListener('submit', async (event) => {
   if (form.id === 'offerForm') {
     const edit = state.editing || null;
     const kind = edit ? edit.kind : (document.querySelector('#kindSeg button.on')?.dataset.kind || 'sell');
-    const amountValue = Math.round(Number(form.amount.value));
-    if (!Number.isFinite(amountValue) || amountValue < 1000 || amountValue % 1000 !== 0) {
-      if (window.__amountOk) window.__amountOk();
-      return toast('الكمية لازم تكون مضاعفات 1k: 1000، 2000، 3000...');
+    const item = edit ? itemOf(edit.item) : itemOf(state.newItem);
+    let amountValue;
+    if (item === 'gold') {
+      const rawBox = document.getElementById('amountGold');
+      const raw = Number(rawBox ? rawBox.value : 0);
+      amountValue = Math.round(raw * (state.goldUnit === 'm' ? 1 : 1000));
+      if (!Number.isFinite(amountValue) || amountValue < 100 || amountValue % 100 !== 0) {
+        const err = document.getElementById('goldQtyError');
+        if (err) err.hidden = false;
+        return toast('كمية الجولد لازم تكون مضاعفات 100m: 100m، 200m … 1b، 1.1b...');
+      }
+    } else {
+      amountValue = Math.round(Number(form.amount.value));
+      if (!Number.isFinite(amountValue) || amountValue < 1000 || amountValue % 1000 !== 0) {
+        if (window.__amountOk) window.__amountOk();
+        return toast('الكمية لازم تكون مضاعفات 1k: 1000، 2000، 3000...');
+      }
     }
     const pays = state.payments || [];
     const vf = (document.getElementById('vodafone')?.value || '').trim();
@@ -3654,10 +3823,11 @@ app.addEventListener('submit', async (event) => {
     if (pays.includes('binance') && !bn) return toast('اكتب معرف بينانس اللي هيستلم عليه.');
     const priceEgp = Number(document.getElementById('price')?.value || 0);
     const priceUsd = Number(document.getElementById('priceUsd')?.value || 0);
-    if (pays.includes('vodafone') && (!Number.isFinite(priceEgp) || priceEgp <= 0)) return toast('اكتب سعر الـ1k بالجنيه.');
-    if (pays.includes('binance') && (!Number.isFinite(priceUsd) || priceUsd <= 0)) return toast('اكتب سعر الـ1k بالدولار.');
+    if (pays.includes('vodafone') && (!Number.isFinite(priceEgp) || priceEgp <= 0)) return toast(`اكتب سعر الـ${perLabel(item)} بالجنيه.`);
+    if (pays.includes('binance') && (!Number.isFinite(priceUsd) || priceUsd <= 0)) return toast(`اكتب سعر الـ${perLabel(item)} بالدولار.`);
     const payload = {
       kind,
+      item,
       server: form.server.value.trim(),
       amount: amountValue,
       unitPrice: pays.includes('vodafone') ? priceEgp : 0,
