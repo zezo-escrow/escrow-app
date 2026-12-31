@@ -259,8 +259,9 @@ const TAB_VIEWS = ['home', 'how', 'offers', 'servers', 'menu'];
 function header() {
   const name = state.me?.name || '';
   const initial = name ? name.trim().charAt(0).toUpperCase() : 'ز';
+  const unread = Number(state.alerts?.notices || 0);
   const bell = state.me
-    ? `<button class="iconbtn" data-go="myorders" aria-label="التنبيهات">${menuIcon('bell')}${(state.alerts.pending + (state.alerts.requests || 0)) ? `<span class="tab-badge">${state.alerts.pending + (state.alerts.requests || 0)}</span>` : ''}</button>`
+    ? `<button class="iconbtn bell" data-go="notices" aria-label="الإشعارات">${menuIcon('bell')}${unread > 0 ? `<span class="tab-badge">${unread > 9 ? '9+' : unread}</span>` : ''}</button>`
     : '<span></span>';
   const backBtn = `<button class="iconbtn" data-back="1" aria-label="رجوع">${menuIcon('back')}</button>`;
   const left = TAB_VIEWS.includes(state.view) ? bell : backBtn;
@@ -599,7 +600,7 @@ function noticesBlock() {
   return list.map((n) => `<div class="notice-card" data-notice-id="${n.id}">
       <span class="notice-icon" aria-hidden="true">!</span>
       <div class="notice-body">
-        <b>تحذير من المسؤول</b>
+        <b>${esc(NOTICE_TITLE[n.kind] || 'رسالة من المسؤول')}</b>
         <p>${esc(n.body)}</p>
       </div>
       <button class="btn small ghost" data-notice-read="${n.id}">تمام</button>
@@ -2742,6 +2743,7 @@ async function openFromLink() {
 }
 
 async function boot() {
+  attachPullToRefresh();
   try {
     const cfg = await api('/api/config');
     state.googleClientId = cfg.googleClientId || null;
@@ -2971,6 +2973,7 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.reviews) {
     state.reviews = null;
+    state.reviewsUser = Number(target.dataset.reviews);
     state.reviewsName = target.dataset.reviewsName || '';
     await loadReviews(Number(target.dataset.reviews));
     render();
@@ -3907,6 +3910,116 @@ app.addEventListener('submit', async (event) => {
     }
   }
 });
+
+const VIEW_LOADERS = {
+  notices: () => loadNotices(),
+  wallet: () => loadWallet(),
+  adminwallet: () => loadAdminWallet(),
+  adminledger: () => loadAdminWallet(),
+  myads: () => loadAll(),
+  myorders: () => Promise.all([loadAll(), loadRequests()]),
+  orders: () => loadAll(),
+  favorites: () => loadFavorites(),
+  stats: () => loadMarketStats(),
+  adminstats: () => loadAdminStats(),
+  adminusers: () => loadAdminUsers({ force: true }),
+  adminreports: () => loadAdminReports(),
+  admindisputes: () => loadAdminDisputes(),
+  adminservers: () => loadAdminServers({ force: true }),
+  adminsuggestions: () => loadAdminSuggestions(),
+  support: () => loadSupport(),
+  reviews: () => (state.reviewsUser ? loadReviews(state.reviewsUser) : null),
+};
+
+async function refreshView() {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  try {
+    if (state.me) await loadAlerts().catch(() => {});
+    await loadAll().catch(() => {});
+    if (state.me) await loadRequests().catch(() => {});
+    if (state.view === 'offer' && state.selectedOffer) {
+      const fresh = await api('/api/offers/' + state.selectedOffer.id).catch(() => null);
+      if (fresh && fresh.offer) state.selectedOffer = fresh.offer;
+    }
+    if (state.view === 'order' && state.order) {
+      const fresh = await api('/api/orders/' + state.order.id).catch(() => null);
+      if (fresh && fresh.order) state.order = fresh.order;
+    }
+    const loader = VIEW_LOADERS[state.view];
+    if (loader) await Promise.resolve(loader()).catch(() => {});
+    render();
+    toast('اتحدّث.');
+  } finally {
+    state.refreshing = false;
+  }
+}
+
+function attachPullToRefresh() {
+  const ind = document.getElementById('pullIndicator');
+  if (!ind || ind.dataset.ready === '1') return;
+  ind.dataset.ready = '1';
+  let startY = 0;
+  let pulling = false;
+  let dist = 0;
+  const atTop = () => (window.scrollY || document.documentElement.scrollTop || 0) <= 0;
+  const typing = (target) => {
+    const tag = (target && target.tagName) || '';
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return true;
+    return !!(target && target.isContentEditable);
+  };
+  const reset = () => {
+    dist = 0;
+    ind.classList.remove('on');
+    ind.style.transform = '';
+  };
+  window.addEventListener('touchstart', (event) => {
+    if (event.touches.length !== 1) { pulling = false; return; }
+    if (!atTop() || state.busy || state.refreshing || typing(event.target)) { pulling = false; return; }
+    startY = event.touches[0].clientY;
+    dist = 0;
+    pulling = true;
+  }, { passive: true });
+  window.addEventListener('touchmove', (event) => {
+    if (!pulling) return;
+    if (!atTop()) { pulling = false; reset(); return; }
+    const dy = event.touches[0].clientY - startY;
+    if (dy <= 0) { reset(); return; }
+    dist = Math.min(96, dy * 0.45);
+    ind.classList.add('on');
+    ind.style.transform = `translateX(-50%) translateY(${dist}px) rotate(${dist * 3.2}deg)`;
+  }, { passive: true });
+  window.addEventListener('touchend', () => {
+    if (!pulling) return;
+    pulling = false;
+    const go = dist >= 46;
+    reset();
+    if (go) void refreshView();
+  });
+  window.addEventListener('touchcancel', () => { pulling = false; reset(); });
+}
+
+// زرار الرجوع في أندرويد: بيمشي جوه التطبيق الأول، ولو احنا في الرئيسية بيرجع false
+// عشان التطبيق يسأل «هل تريد الخروج من التطبيق؟».
+window.__sroBack = function () {
+  try {
+    const view = state.view || 'home';
+    if (state.report) { state.report = null; go('offer'); return true; }
+    if (state.editing) { state.editing = null; go('myads'); return true; }
+    if (view !== 'home' && !TAB_VIEWS.includes(view)) {
+      const prev = (state.history || []).pop();
+      go(prev && prev !== view ? prev : 'home');
+      return true;
+    }
+    if (TAB_VIEWS.includes(view) && view !== 'home') {
+      go('home');
+      return true;
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+};
 
 async function refreshMessages() {
   if (!state.order) return;
