@@ -1094,6 +1094,15 @@ function accountView() {
     <div class="actions"><button class="btn" data-logout="1">تسجيل الخروج</button></div>`;
 }
 
+function monitorOn() {
+  try {
+    if (!window.SroNotif || typeof window.SroNotif.monitorState !== 'function') return false;
+    return window.SroNotif.monitorState() === 'on';
+  } catch (error) {
+    return false;
+  }
+}
+
 function nativeNotifOn() {
   try {
     if (typeof window.SroNotif === 'undefined' || !window.SroNotif) return null;
@@ -1130,7 +1139,21 @@ function settingsView() {
            <div class="actions">${nativeNotifOn()
              ? `<button class="btn primary" data-notif-test="1">جرّب الإشعار</button><button class="btn ghost" data-notif-settings="1">إعدادات إشعارات التطبيق</button>`
              : `<button class="btn primary" data-enable-notif="1">شغّل الإشعارات</button><button class="btn ghost" data-notif-settings="1">إعدادات الإشعارات</button>`}</div>
-           <p class="info-note">لو مفيش إشعار وصلك، دوس «جرّب الإشعار» وتأكد إن إشعارات SRO MARKET مسموحة من إعدادات الموبايل.</p>`}
+           <p class="info-note">لو مفيش إشعار وصلك، دوس «جرّب الإشعار» وتأكد إن إشعارات SRO MARKET مسموحة من إعدادات الموبايل.</p>
+           <div class="fact-line"><span>مراقب الخلفية</span><b>${monitorOn() ? 'شغال' : 'مقفول'}</b></div>
+           <div class="actions">
+             <button class="btn ${monitorOn() ? 'ghost' : 'primary'}" data-monitor-toggle="1">${monitorOn() ? 'اقفل مراقب الخلفية' : 'شغّل مراقب الخلفية'}</button>
+             <button class="btn ghost" data-battery-settings="1">إعدادات البطارية</button>
+           </div>
+           <p class="info-note">مراقب الخلفية بيسأل السيرفر كل دقيقة طول ما هو شغال، وبيبان معاه إشعار صغير «مراقب الإشعارات شغال». من غيره أندرويد بيأجل الفحص أو بيوقفه لما تقفل التطبيق.</p>
+           <details class="honor-steps"><summary>لو موبايلك HONOR / Magic OS</summary>
+             <ol class="steps">
+               <li class="done"><span class="dot"></span><span>الإعدادات ← البطارية ← تشغيل التطبيقات في الخلفية: خلي SRO MARKET «إدارة يدوية» واسمح بكل البنود.</span></li>
+               <li class="done"><span class="dot"></span><span>الإعدادات ← البطارية ← تحسين البطارية: اختار SRO MARKET ← «بدون قيود» (No restrictions).</span></li>
+               <li class="done"><span class="dot"></span><span>في «التطبيقات» ← SRO MARKET ← استهلاك الطاقة: اقفل «إدارة تلقائية» وسماح النشاط في الخلفية.</span></li>
+               <li class="done"><span class="dot"></span><span>من قائمة التطبيقات الأخيرة: اسحب كارت SRO MARKET لتحت واقفل القفل 🔒 عشان النظام ما يقفلهوش.</span></li>
+             </ol>
+           </details>`}
     </section>
     ${state.me?.email ? `<section class="info-card">
       <h3 class="info-title">تنبيهات الإيميل</h3>
@@ -3313,6 +3336,7 @@ app.addEventListener('click', async (event) => {
     if (nativeNotifOn() !== null) {
       try {
         window.SroNotif.ask();
+        if (typeof window.SroNotif.startMonitor === 'function') window.SroNotif.startMonitor();
         toast('اسمح بالإشعارات من الرسالة اللي هتظهر، وبعدها هتشتغل.');
       } catch (error) {
         toast('مش قادرين نفتح إذن الإشعارات.');
@@ -3331,6 +3355,34 @@ app.addEventListener('click', async (event) => {
     } finally {
       state.retrying = false;
       render();
+    }
+    return;
+  }
+  if (target.dataset.monitorToggle) {
+    if (!window.SroNotif || typeof window.SroNotif.startMonitor !== 'function') {
+      toast('ده شغال جوه تطبيق أندرويد بس.');
+      return;
+    }
+    try {
+      if (monitorOn()) {
+        window.SroNotif.stopMonitor();
+        toast('مراقب الخلفية اتقفل.');
+      } else {
+        window.SroNotif.startMonitor();
+        toast('مراقب الخلفية شغال. هتشوف إشعار صغير بإنه شغال.');
+      }
+    } catch (error) {
+      toast('مش قادرين نغيّر حالة المراقب.');
+    }
+    setTimeout(() => render(), 900);
+    return;
+  }
+  if (target.dataset.batterySettings) {
+    try {
+      if (window.SroNotif && typeof window.SroNotif.batterySettings === 'function') window.SroNotif.batterySettings();
+      else toast('ده شغال جوه تطبيق أندرويد بس.');
+    } catch (error) {
+      toast('مش قادرين نفتح إعدادات البطارية.');
     }
     return;
   }
