@@ -1013,6 +1013,15 @@ function settingsView() {
       <div class="field"><label for="walletBinance">Binance (دولار)</label><input id="walletBinance" dir="ltr" value="${esc(state.wallet?.destinations?.binance || '')}" /></div>
       <div class="actions"><button class="btn primary" data-save-wallet-numbers="1">احفظ الأرقام</button></div>
     </section>` : ''}
+    ${middle ? '' : `<section class="info-card">
+      <h3 class="info-title">حذف حسابي</h3>
+      <p class="info-note">الحذف نهائي: إعلاناتك بتتشال، ومش هتقدر تدخل بالحساب تاني. لازم ميكونش عندك أوردر مفتوح ولا رصيد في المحفظة.</p>
+      ${state.deleteAccountOpen ? `<div class="field"><label for="delName">اكتب اسم حسابك للتأكيد</label><input id="delName" placeholder="${esc(state.me?.name || '')}" autocomplete="off" /></div>
+        <div class="actions">
+          <button class="btn danger" data-delete-account="1">احذف حسابي نهائي</button>
+          <button class="btn ghost" data-cancel-delete-account="1">إلغاء</button>
+        </div>` : `<div class="actions"><button class="btn ghost" data-open-delete-account="1">عايز أحذف حسابي</button></div>`}
+    </section>`}
     <section class="info-card">
       <h3 class="info-title">عمولة الوسيط</h3>
       ${middle
@@ -2633,6 +2642,22 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.walletPay) {
     state.payFromWallet = target.dataset.walletPay === '1';
+    render();
+    return;
+  }
+  if (target.dataset.openDeleteAccount) { state.deleteAccountOpen = true; render(); return; }
+  if (target.dataset.cancelDeleteAccount) { state.deleteAccountOpen = false; render(); return; }
+  if (target.dataset.deleteAccount) {
+    const confirm = (document.getElementById('delName')?.value || '').trim();
+    try {
+      const out = await api('/api/account/delete', { method: 'POST', body: { confirm } });
+      state.me = null;
+      state.deleteAccountOpen = false;
+      toast(out.mode === 'anonymized' ? 'حسابك اتقفل وبياناتك اتشالت. شكرًا ليك.' : 'حسابك اتمسح.');
+      go('home');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نحذف الحساب دلوقتي.');
+    }
     render();
     return;
   }
