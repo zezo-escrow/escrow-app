@@ -922,6 +922,7 @@ function menuView() {
       <button class="tile" data-go="settings">${menuIcon('gear')}<span>الإعدادات</span><span class="tile-sub">العمولة ${state.feePct} بالميّة</span></button>
     </div>
     <div class="rows">
+      ${menuRow('track', 'help', 'متابعة أوردر بكود', 'اكتب الكود وشوف حالته')}
       ${menuRow('myads', 'doc', 'إعلاناتي', 'الكمية الفاضلة وإيقاف وتعديل')}
       ${menuRow('notices', 'bell', 'الإشعارات', (state.alerts?.notices || 0) ? `${state.alerts.notices} جديد` : 'كل اللي حصل على حسابك')}
       ${menuRow('wallet', 'card', 'المحفظة', 'رصيدك وإيداع وسحب')}
@@ -1787,7 +1788,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices', 'myads'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet', 'adminledger', 'notices', 'myads', 'track'];
 
 
 /* ===================== المحفظة ===================== */
@@ -2054,6 +2055,51 @@ function myAdsView() {
   `;
 }
 
+/* ===================== متابعة أوردر بكود ===================== */
+async function trackOrder() {
+  const input = document.getElementById('trackCode');
+  const code = (input?.value || '').trim().toUpperCase();
+  state.trackError = '';
+  state.trackOrder = null;
+  try {
+    const data = await api('/api/track?code=' + encodeURIComponent(code));
+    state.trackOrder = data.order;
+  } catch (error) {
+    state.trackError = error.message || 'مش قادرين نلاقي الأوردر ده.';
+  }
+  render();
+}
+
+function trackView() {
+  const o = state.trackOrder;
+  const steps = ['requested', 'silk', 'paid', 'done'];
+  const labels = { requested: 'الأوردر اتفتح', silk: 'السلك محجوز', paid: 'الفلوس وصلت', done: 'الأوردر خلص' };
+  const index = o ? steps.indexOf(o.status) : -1;
+  return `${header()}
+    <h2>متابعة أوردر بكود</h2>
+    <p class="muted">اكتب كود الأوردر (زي ZM-AB12) وشوف حالته من غير ما تحتاج تسجل دخول.</p>
+    <div class="field">
+      <label for="trackCode">كود الأوردر</label>
+      <input id="trackCode" dir="ltr" placeholder="ZM-AB12" value="${esc(state.trackCodeValue || '')}" />
+    </div>
+    <div class="actions"><button class="btn primary" data-track-go="1">شوف الأوردر</button></div>
+    ${state.trackError ? `<p class="error">${esc(state.trackError)}</p>` : ''}
+    ${o ? `<section class="info-card">
+      <h3 class="info-title">أوردر <bdi>${esc(o.code)}</bdi></h3>
+      <div class="fact-line"><span>الحالة</span><b>${o.status === 'canceled' ? 'ملغي' : (labels[o.status] || o.status)}</b></div>
+      <div class="fact-line"><span>السيرفر</span><b>${esc(o.server)}</b></div>
+      <div class="fact-line"><span>الكمية</span><b>${silk(o.amount)}</b></div>
+      <div class="fact-line"><span>القيمة</span><b dir="ltr">${moneyIn(o.price, o.currency)}</b></div>
+      <div class="fact-line"><span>البايع</span><b>${esc(o.seller)}</b></div>
+      <div class="fact-line"><span>المشتري</span><b>${esc(o.buyer)}</b></div>
+      <div class="fact-line"><span>الوسيط</span><b>${esc(o.middle)}</b></div>
+      <div class="fact-line"><span>اتفتح</span><b>${dayOf(o.createdAt)}</b></div>
+      <ol class="steps">${steps.map((k, i) => `<li class="${i <= index ? 'done' : ''}"><span class="dot"></span><span>${labels[k]}</span></li>`).join('')}</ol>
+      <p class="info-note">تفاصيل الدفع وبيانات التواصل بتظهر لأطراف الأوردر بس.</p>
+    </section>` : ''}
+  `;
+}
+
 function render() {
   applyChrome();
   if (!state.me && (state.view === 'auth' || GATED_VIEWS.includes(state.view))) {
@@ -2091,6 +2137,7 @@ function render() {
     adminledger: userLedgerView,
     notices: noticesView,
     myads: myAdsView,
+    track: trackView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
@@ -2569,6 +2616,11 @@ app.addEventListener('click', async (event) => {
   if (target.dataset.walletPay) {
     state.payFromWallet = target.dataset.walletPay === '1';
     render();
+    return;
+  }
+  if (target.dataset.trackGo) {
+    state.trackCodeValue = document.getElementById('trackCode')?.value || '';
+    await trackOrder();
     return;
   }
   if (target.dataset.userLedger) {
