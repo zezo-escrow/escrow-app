@@ -1138,9 +1138,12 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/alerts' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const incoming = Number((await prep("SELECT COUNT(*) AS n FROM order_requests WHERE owner_id = ? AND status = 'pending'").get(user.id)).n);
-    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [], requests: incoming });
+    const unread = await prep('SELECT COUNT(*) AS n, (SELECT body FROM notices WHERE user_id = ? AND read_at IS NULL ORDER BY id DESC LIMIT 1) AS last FROM notices WHERE user_id = ? AND read_at IS NULL').get(user.id, user.id);
+    const noticeCount = Number(unread.n || 0);
+    const lastNotice = unread.last || null;
+    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [], requests: incoming, notices: noticeCount, lastNotice });
     const rows = await prep(`${orderSelect} WHERE o.middle_id = ? AND o.middle_seen = 0 AND o.status NOT IN ('done','canceled') ORDER BY o.id DESC LIMIT 20`).all(user.id);
-    return json(res, 200, { pending: rows.length, orders: rows.map(orderView), requests: incoming });
+    return json(res, 200, { pending: rows.length, orders: rows.map(orderView), requests: incoming, notices: noticeCount, lastNotice });
   }
 
   if (pathname === '/api/orders' && method === 'GET') {
