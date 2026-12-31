@@ -1778,7 +1778,7 @@ async function servePublicPage(req, res, pathname) {
         const bits = [];
         if (r.best_egp) bits.push(`<bdi>${escHtml(moneyText(r.best_egp, 'EGP'))}</bdi>`);
         if (r.best_usd) bits.push(`<bdi>${escHtml(moneyText(r.best_usd, 'USD'))}</bdi>`);
-        return `<div class="row"><span>${escHtml(r.server)} <i style="font-style:normal;color:var(--ink-2);font-size:12px">· <bdi>${r.n}</bdi> إعلان</i></span><b>${bits.join(' · ') || '—'} <i style="font-style:normal;color:var(--ink-2);font-size:12px">للـ1k</i></b></div>`;
+        return `<div class="row"><span>${escHtml(r.server)} <i style="font-style:normal;color:var(--ink-2);font-size:12px">· إعلانات: <bdi>${r.n}</bdi></i></span><b>${bits.join(' · ') || '—'} <i style="font-style:normal;color:var(--ink-2);font-size:12px">للـ1k</i></b></div>`;
       }).join('')
       : '<div class="empty">مفيش إعلانات شغالة دلوقتي. أول ما ينزل إعلان هيظهر هنا.</div>';
     const adRows = latest.map((o) => {
