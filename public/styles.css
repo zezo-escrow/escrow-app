@@ -836,3 +836,7 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .fee-line b { color: var(--ink); font-weight: 700; }
 .fee-line.net { border-top: 1px solid var(--hairline); margin-top: 6px; padding-top: 8px; }
 .fee-line.net b { color: var(--gold); }
+
+/* المفضلة */
+.fav-item { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.fav-item .btn { align-self: flex-end; }
