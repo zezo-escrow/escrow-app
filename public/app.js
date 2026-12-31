@@ -1464,8 +1464,60 @@ function orderView() {
     ${order.status === 'done' ? `<p>الأوردر خلص. عمولة الوسيط ${moneyIn(order.fee, order.currency)} وصافي البايع ${moneyIn(order.netToSeller, order.currency)}.</p>` : ''}
     ${order.status !== 'done' && order.status !== 'canceled'
       ? `<div class="actions"><button class="btn ghost" data-status="canceled">إلغاء الأوردر</button></div>` : ''}
+    ${ratingBlock(order, mine)}
     ${chatBlock()}
     <div class="actions"><button class="btn" data-go="orders">كل الأوردرات</button></div>`;
+}
+
+function ratingBlock(order, mine) {
+  if (order.status !== 'done') return '';
+  const isParty = mine(order.seller.id) || mine(order.buyer.id);
+  if (!isParty) return '';
+  const all = state.orderRatings || [];
+  const myRate = all.find((r) => r.raterId === state.me?.id);
+  const theirRate = all.find((r) => r.raterId !== state.me?.id);
+  const stars = (n) => `${'★'.repeat(n)}${'☆'.repeat(5 - n)}`;
+  if (myRate) {
+    return `<section class="info-card">
+      <h3 class="info-title">تقييمك</h3>
+      <div class="fact-line"><span>${stars(myRate.stars)}</span><b><bdi>${myRate.stars}</bdi> / 5</b></div>
+      ${myRate.comment ? `<p class="info-note">${esc(myRate.comment)}</p>` : ''}
+      ${theirRate ? `<p class="info-note">الطرف التاني قيّمك: ${stars(theirRate.stars)} (<bdi>${theirRate.stars}</bdi> / 5)</p>` : '<p class="info-note">الطرف التاني لسه مقيّمش.</p>'}
+    </section>`;
+  }
+  const picked = state.rateStars || 0;
+  return `<section class="info-card">
+    <h3 class="info-title">قيّم الطرف التاني</h3>
+    <p class="info-note">الأوردر خلص. التقييم بيساعد الناس تعرف مين بيتعامل صح، وبيظهر في صفحة البايع.</p>
+    <div class="chips">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="chip${picked >= n ? ' is-active' : ''}" data-rate-star="${n}">${stars(n)}</button>`).join('')}</div>
+    <div class="field"><label for="rateComment">كلمة عن التعامل (اختياري)</label><textarea id="rateComment" maxlength="300" rows="2" placeholder="سريع، محترم، التزم بالوقت..."></textarea></div>
+    <div class="actions"><button class="btn primary" data-send-rate="1">ابعت التقييم</button></div>
+  </section>`;
+}
+
+async function loadOrderRatings() {
+  if (!state.order) { state.orderRatings = []; return; }
+  try {
+    const res = await api('/api/orders/' + state.order.id);
+    state.orderRatings = res.ratings || [];
+  } catch { state.orderRatings = []; }
+}
+
+async function sendRating() {
+  const order = state.order;
+  const stars = Number(state.rateStars || 0);
+  if (!order) return;
+  if (!stars) { toast('اختار كام نجمة الأول.'); return; }
+  const box = document.getElementById('rateComment');
+  try {
+    await api(`/api/orders/${order.id}/rate`, { method: 'POST', body: { stars, comment: box ? box.value : '' } });
+    state.rateStars = 0;
+    await loadOrderRatings();
+    toast('شكرًا، التقييم اتسجل.');
+    render();
+  } catch (e) {
+    toast(e.message || 'التقييم مروحش، جرب تاني.');
+  }
 }
 
 function chatBlock() {
@@ -1779,6 +1831,7 @@ function go(view) {
   if (view === 'adminusers') loadAdminUsers().then(render).catch(() => render());
   if (view === 'adminstats') loadAdminStats().then(render).catch(() => render());
   if (view === 'adminreports') loadAdminReports().then(render).catch(() => render());
+  if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
     state.supportMessages = [];
@@ -2057,6 +2110,15 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast(error.message);
     }
+    return;
+  }
+  if (target.dataset.rateStar) {
+    state.rateStars = Number(target.dataset.rateStar);
+    render();
+    return;
+  }
+  if (target.dataset.sendRate) {
+    sendRating();
     return;
   }
   if (target.dataset.reportOffer) {
