@@ -920,7 +920,9 @@ function menuView() {
       <button class="tile" data-go="settings">${menuIcon('gear')}<span>الإعدادات</span><span class="tile-sub">العمولة ${state.feePct} بالميّة</span></button>
     </div>
     <div class="rows">
+      ${menuRow('wallet', 'card', 'المحفظة', 'رصيدك وإيداع وسحب')}
       ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
+      ${state.me?.role === 'middle' ? menuRow('adminwallet', 'card', 'طلبات المحفظة', 'إيداع وسحب وأرقام المحفظة') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
       ${state.me?.role === 'middle' ? menuRow('adminsuggestions', 'star', 'المقترحات', 'أفكار المستخدمين للتطبيق') : ''}
       ${state.me?.role === 'middle' ? menuRow('admindisputes', 'doc', 'النزاعات', 'أوردرات موقوفة لحد ما تحلها') : ''}
@@ -1756,7 +1758,176 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'wallet', 'adminwallet'];
+
+
+/* ===================== المحفظة ===================== */
+const WREQ_STATUS = { pending: 'مستني المسؤول', approved: 'اتوافق عليه', rejected: 'اترفض', canceled: 'اتلغى' };
+
+async function loadWallet() {
+  try {
+    state.wallet = await api('/api/wallet');
+    state.walletError = '';
+  } catch (error) {
+    state.walletError = error.message || 'مش قادرين نحمّل المحفظة.';
+  }
+}
+
+async function loadAdminWallet() {
+  try {
+    const [totals, requests] = await Promise.all([api('/api/admin/wallet/totals'), api('/api/admin/wallet/requests?status=pending')]);
+    state.walletTotals = totals.totals;
+    state.walletPending = requests.requests;
+    state.walletError = '';
+  } catch (error) {
+    state.walletError = error.message || 'مش قادرين نحمّل أرقام المحفظة.';
+  }
+}
+
+function walletFormCard(kind) {
+  const w = state.wallet || {};
+  const cur = state.walletCurrency || 'EGP';
+  const limits = w.limits || {};
+  const min = cur === 'USD' ? (limits.minUSD || 2) : (limits.minEGP || 50);
+  const dest = cur === 'USD' ? (w.destinations?.binance || '') : (w.destinations?.vodafone || '');
+  const unit = cur === 'USD' ? 'دولار' : 'جنيه';
+  return `<section class="info-card">
+    <h3 class="info-title">${kind === 'deposit' ? 'طلب إيداع' : 'طلب سحب'}</h3>
+    <div class="seg">
+      <button class="${cur === 'EGP' ? 'on' : ''}" data-wallet-cur="EGP">جنيه · فودافون كاش</button>
+      <button class="${cur === 'USD' ? 'on' : ''}" data-wallet-cur="USD">دولار · Binance</button>
+    </div>
+    ${kind === 'deposit'
+      ? `<div class="fact-line"><span>حوّل على</span><b dir="ltr">${esc(dest || 'المسؤول لسه مظبطش الرقم')}</b></div>
+         <p class="info-note">حوّل المبلغ الأول من فودافون كاش أو Binance، وبعدين اكتب رقم العملية تحت. المسؤول يتأكد ويحط الفلوس في رصيدك.</p>
+         <div class="field"><label for="wAmount">المبلغ بال${unit}</label><input id="wAmount" inputmode="decimal" placeholder="${min} أو أكتر" /></div>
+         <div class="field"><label for="wRef">رقم عملية التحويل</label><input id="wRef" dir="ltr" placeholder="010xxxxxxxx / TX id" /></div>`
+      : `<p class="info-note">اكتب المبلغ والرقم اللي تحب تستلم عليه. المسؤول يحوّل من عنده ويأكد، والفلوس تتخصم من رصيدك في نفس اللحظة.</p>
+         <div class="field"><label for="wAmount">المبلغ بال${unit}</label><input id="wAmount" inputmode="decimal" placeholder="${min} أو أكتر" /></div>
+         <div class="field"><label for="wDest">${cur === 'USD' ? 'عنوان Binance' : 'رقم فودافون كاش'}</label><input id="wDest" dir="ltr" /></div>`}
+    <div class="actions">
+      <button class="btn primary" data-wallet-submit="${kind}">ابعت الطلب</button>
+      <button class="btn ghost" data-wallet-close="1">إلغاء</button>
+    </div>
+  </section>`;
+}
+
+function walletView() {
+  const w = state.wallet || { balances: { EGP: 0, USD: 0 }, entries: [], requests: [], destinations: {} };
+  const entries = w.entries || [];
+  const requests = w.requests || [];
+  return `${header()}
+    <h2>المحفظة</h2>
+    <p class="muted">فلوسك محفوظة في دفتر حركات، كل حركة مسجلة ومفيش حد يقدر يعدّل رقم فيها.</p>
+    ${state.walletError ? `<p class="error">${esc(state.walletError)}</p>` : ''}
+    <div class="tiles square">
+      <div class="tile"><span class="tile-sub">الرصيد بالجنيه</span><b class="wallet-amount" dir="ltr">${moneyIn(w.balances?.EGP || 0, 'EGP')}</b></div>
+      <div class="tile"><span class="tile-sub">الرصيد بالدولار</span><b class="wallet-amount" dir="ltr">${moneyIn(w.balances?.USD || 0, 'USD')}</b></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" data-wallet-form="deposit">إيداع</button>
+      <button class="btn" data-wallet-form="withdraw">سحب</button>
+    </div>
+    ${state.walletForm ? walletFormCard(state.walletForm) : ''}
+    ${requests.length ? `<h3 class="section-title">طلباتي</h3>
+      <div class="rows">${requests.map((r) => `<div class="row-item static-row">
+        <span class="row-icon">${r.kind === 'deposit' ? '↓' : '↑'}</span>
+        <span class="row-body">
+          <span class="row-title">${r.kind === 'deposit' ? 'إيداع' : 'سحب'} <bdi>${moneyIn(r.amount, r.currency)}</bdi></span>
+          <span class="row-sub">${WREQ_STATUS[r.status] || r.status} · ${dayOf(r.createdAt)}${r.note ? ` · ${esc(r.note)}` : ''}</span>
+        </span>
+        ${r.status === 'pending' ? `<button class="btn small ghost" data-wallet-cancel="${r.id}">إلغاء</button>` : ''}
+      </div>`).join('')}</div>` : ''}
+    <h3 class="section-title">حركات الحساب</h3>
+    ${entries.length ? `<div class="rows">${entries.map((e) => `<div class="row-item static-row">
+        <span class="row-body">
+          <span class="row-title">${esc(e.kindLabel || e.kind)}${e.ref ? ` · <bdi>${esc(e.ref)}</bdi>` : ''}</span>
+          <span class="row-sub">${dayOf(e.createdAt)}${e.memo ? ` · ${esc(e.memo)}` : ''}</span>
+        </span>
+        <span class="ledger-side">
+          <b class="${e.amount < 0 ? 'warn-text' : 'ok-text'}" dir="ltr">${e.amount > 0 ? '+' : ''}${moneyIn(e.amount, e.currency)}</b>
+          <span class="row-sub" dir="ltr">الرصيد ${moneyIn(e.balanceAfter, e.currency)}</span>
+        </span>
+      </div>`).join('')}</div>` : '<p class="muted">لسه مفيش حركات. ابدأ بطلب إيداع.</p>'}
+  `;
+}
+
+function adminWalletView() {
+  const totals = state.walletTotals || {};
+  const pending = state.walletPending || [];
+  const card = (c) => {
+    const t = totals[c] || {};
+    return `<section class="info-card">
+      <h3 class="info-title">${c === 'USD' ? 'الدولار' : 'الجنيه'}</h3>
+      <div class="fact-line"><span>أرصدة المستخدمين</span><b dir="ltr">${moneyIn(t.held || 0, c)}</b></div>
+      <div class="fact-line"><span>محجوز في أوردرات</span><b dir="ltr">${moneyIn(t.holding || 0, c)}</b></div>
+      <div class="fact-line"><span>عمولات محصّلة</span><b dir="ltr">${moneyIn(t.commission || 0, c)}</b></div>
+      <div class="fact-line"><span>إيداعات</span><b dir="ltr">${moneyIn(t.deposits || 0, c)}</b></div>
+      <div class="fact-line"><span>سحوبات</span><b dir="ltr">${moneyIn(t.withdrawals || 0, c)}</b></div>
+      <div class="fact-line"><span>حسابات ليها رصيد</span><b>${t.accounts || 0}</b></div>
+      <div class="fact-line"><span>طلبات مستنية</span><b>${t.pending || 0}</b></div>
+    </section>`;
+  };
+  return `${header()}
+    <h2>محفظة التطبيق</h2>
+    <p class="muted">كل رقم هنا متحسوب من دفتر الحركات نفسه، مش مخزّن في خانة حد يقدر يعدّلها.</p>
+    ${state.walletError ? `<p class="error">${esc(state.walletError)}</p>` : ''}
+    ${card('EGP')}${card('USD')}
+    <h3 class="section-title">طلبات مستنية (${pending.length})</h3>
+    ${pending.length ? pending.map((r) => `<section class="info-card">
+      <h3 class="info-title">${r.kind === 'deposit' ? 'إيداع' : 'سحب'} <bdi>${moneyIn(r.amount, r.currency)}</bdi> — ${esc(r.userName || '')}</h3>
+      <div class="fact-line"><span>الطريقة</span><b>${r.method === 'binance' ? 'Binance' : 'فودافون كاش'}</b></div>
+      ${r.reference ? `<div class="fact-line"><span>رقم العملية</span><b dir="ltr">${esc(r.reference)}</b></div>` : ''}
+      ${r.dest ? `<div class="fact-line"><span>يبعت على</span><b dir="ltr">${esc(r.dest)}</b></div>` : ''}
+      <div class="fact-line"><span>اتطلب</span><b>${dayOf(r.createdAt)}</b></div>
+      <div class="field"><label for="wn${r.id}">ملاحظة (اختياري)</label><input id="wn${r.id}" placeholder="رقم التحويل اللي بعتّه" /></div>
+      <div class="actions">
+        <button class="btn primary" data-wallet-approve="${r.id}">وافق</button>
+        <button class="btn ghost" data-wallet-reject="${r.id}">ارفض</button>
+      </div>
+    </section>`).join('') : '<p class="muted">مفيش طلبات مستنية.</p>'}
+    <div class="actions"><button class="btn" data-go="adminusers">دفاتر الحسابات</button></div>
+  `;
+}
+
+async function submitWalletRequest(kind) {
+  const amount = Number(document.getElementById('wAmount')?.value || 0);
+  const body = { kind, currency: state.walletCurrency || 'EGP', amount };
+  if (kind === 'deposit') body.reference = (document.getElementById('wRef')?.value || '').trim();
+  else body.dest = (document.getElementById('wDest')?.value || '').trim();
+  try {
+    await api('/api/wallet/request', { method: 'POST', body });
+    state.walletForm = null;
+    toast(kind === 'deposit' ? 'وصل طلب الإيداع للمسؤول.' : 'وصل طلب السحب للمسؤول.');
+    await loadWallet();
+  } catch (error) {
+    toast(error.message || 'مش قادرين نبعت الطلب.');
+  }
+  render();
+}
+
+async function cancelWalletRequest(id) {
+  try {
+    await api('/api/wallet/cancel', { method: 'POST', body: { id: Number(id) } });
+    toast('الطلب اتلغى.');
+    await loadWallet();
+  } catch (error) {
+    toast(error.message || 'مش قادرين نلغي الطلب.');
+  }
+  render();
+}
+
+async function decideWalletRequest(id, action) {
+  const note = (document.getElementById(`wn${id}`)?.value || '').trim();
+  try {
+    await api(`/api/admin/wallet/requests/${id}`, { method: 'POST', body: { action, note } });
+    toast(action === 'approve' ? 'اتوافق على الطلب واتسجل في الدفتر.' : 'الطلب اترفض.');
+    await loadAdminWallet();
+  } catch (error) {
+    toast(error.message || 'مش قادرين نسجل القرار.');
+  }
+  render();
+}
 
 function render() {
   applyChrome();
@@ -1790,6 +1961,8 @@ function render() {
     orders: ordersView,
     myorders: myOrdersView,
     order: orderView,
+    wallet: walletView,
+    adminwallet: adminWalletView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
@@ -2123,6 +2296,8 @@ function go(view) {
   if (view === 'admindisputes') loadAdminDisputes().then(render).catch(() => render());
   if (view === 'favorites') loadFavorites().then(render).catch(() => render());
   if (view === 'adminsuggestions') loadAdminSuggestions().then(render).catch(() => render());
+  if (view === 'wallet') loadWallet().then(render).catch(() => render());
+  if (view === 'adminwallet') loadAdminWallet().then(render).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
     state.supportUser = null;
@@ -2245,6 +2420,18 @@ app.addEventListener('click', async (event) => {
     } catch (error) { toast(error.message); }
     return;
   }
+  if (target.dataset.walletForm) {
+    state.walletForm = target.dataset.walletForm;
+    state.walletCurrency = state.walletCurrency || 'EGP';
+    render();
+    return;
+  }
+  if (target.dataset.walletClose) { state.walletForm = null; render(); return; }
+  if (target.dataset.walletCur) { state.walletCurrency = target.dataset.walletCur; render(); return; }
+  if (target.dataset.walletSubmit) { await submitWalletRequest(target.dataset.walletSubmit); return; }
+  if (target.dataset.walletCancel) { await cancelWalletRequest(target.dataset.walletCancel); return; }
+  if (target.dataset.walletApprove) { await decideWalletRequest(target.dataset.walletApprove, 'approve'); return; }
+  if (target.dataset.walletReject) { await decideWalletRequest(target.dataset.walletReject, 'reject'); return; }
   if (target.dataset.go) return go(target.dataset.go);
   if (target.dataset.back) {
     if (state.view === 'support' && state.supportUser) {
