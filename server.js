@@ -137,6 +137,16 @@ CREATE TABLE IF NOT EXISTS app_handoffs (
   created_at TEXT NOT NULL,
   used INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS ratings (
+  id SERIAL PRIMARY KEY,
+  order_id INTEGER NOT NULL,
+  rater_id INTEGER NOT NULL,
+  ratee_id INTEGER NOT NULL,
+  stars INTEGER NOT NULL,
+  comment TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(order_id, rater_id)
+);
 CREATE TABLE IF NOT EXISTS reports (
   id SERIAL PRIMARY KEY,
   reporter_id INTEGER NOT NULL,
@@ -1151,7 +1161,38 @@ async function handleApi(req, res, pathname) {
     const member = [row.seller_id, row.buyer_id, row.middle_id].includes(user.id) || user.role === 'middle';
     if (!member) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     if (row.middle_id === user.id && !row.middle_seen) await prep('UPDATE orders SET middle_seen = 1 WHERE id = ?').run(row.id);
-    return json(res, 200, { order: orderView(row, user) });
+    const rates = await prep('SELECT rater_id, ratee_id, stars, comment, created_at FROM ratings WHERE order_id = ?').all(row.id);
+    return json(res, 200, {
+      order: orderView(row, user),
+      ratings: rates.map((r) => ({ raterId: r.rater_id, rateeId: r.ratee_id, stars: Number(r.stars), comment: r.comment || '', createdAt: r.created_at })),
+    });
+  }
+
+  const rateMatch = pathname.match(/^\/api\/orders\/(\d+)\/rate$/);
+  if (rateMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const stars = Math.round(Number(body.stars));
+    const comment = String(body.comment || '').trim().slice(0, 300);
+    if (!Number.isFinite(stars) || stars < 1 || stars > 5) return json(res, 400, { error: 'اختار من 1 لـ5 نجوم.' });
+    const row = await prep('SELECT id, status, seller_id, buyer_id, middle_id FROM orders WHERE id = ?').get(Number(rateMatch[1]));
+    if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
+    if (row.status !== 'done') return json(res, 400, { error: 'التقييم بيتفتح بعد ما الأوردر يخلص.' });
+    if (row.middle_id === user.id || (row.seller_id !== user.id && row.buyer_id !== user.id)) {
+      return json(res, 403, { error: 'التقييم للبايع والمشتري بس.' });
+    }
+    const rateeId = row.seller_id === user.id ? row.buyer_id : row.seller_id;
+    const dupe = await prep('SELECT id FROM ratings WHERE order_id = ? AND rater_id = ?').get(row.id, user.id);
+    if (dupe) return json(res, 400, { error: 'انت قيّمت الأوردر ده خلاص.' });
+    await prep('INSERT INTO ratings(order_id, rater_id, ratee_id, stars, comment, created_at) VALUES(?,?,?,?,?,?)')
+      .run(row.id, user.id, rateeId, stars, comment, now());
+    return json(res, 200, { ok: true });
+  }
+
+  const ratingMatch = pathname.match(/^\/api\/users\/(\d+)\/rating$/);
+  if (ratingMatch && method === 'GET') {
+    const row = await prep('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings WHERE ratee_id = ?').get(Number(ratingMatch[1]));
+    return json(res, 200, { count: Number(row.n || 0), avg: row.avg == null ? null : Math.round(Number(row.avg) * 10) / 10 });
   }
 
   const takeMatch = pathname.match(/^\/api\/orders\/(\d+)\/take$/);
@@ -1807,6 +1848,9 @@ async function servePublicPage(req, res, pathname) {
     const offers = await prep('SELECT * FROM offers WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(owner.id);
     const deals = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'done'").get(owner.id)).n);
     const buys = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE buyer_id = ? AND status = 'done'").get(owner.id)).n);
+    const rateRow = await prep('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings WHERE ratee_id = ?').get(owner.id);
+    const rateCount = Number(rateRow.n || 0);
+    const rateAvg = rateRow.avg == null ? null : Math.round(Number(rateRow.avg) * 10) / 10;
     const since = owner.created_at ? String(owner.created_at).slice(0, 10) : '';
     const list = offers.length
       ? offers.map((o) => {
@@ -1823,6 +1867,7 @@ async function servePublicPage(req, res, pathname) {
     const body = `<div class="card">
       <h1>${escHtml(owner.name)}</h1>
       <p class="meta">عضو من <bdi>${escHtml(since)}</bdi>${owner.role === 'middle' ? ' · وسيط مسؤول' : ''}</p>
+      ${rateCount ? `<div class="row"><span>تقييم البايع</span><b><bdi>${rateAvg}</bdi> / 5 <i style="font-style:normal;color:var(--ink-2);font-size:12px">· من <bdi>${rateCount}</bdi></i></b></div>` : ''}
       <div class="row"><span>صفقات باعها وخلصت</span><b><bdi>${deals}</bdi></b></div>
       <div class="row"><span>صفقات اشترى فيها وخلصت</span><b><bdi>${buys}</bdi></b></div>
       <a class="cta" href="/">افتح السوق</a>
