@@ -980,6 +980,15 @@ function accountView() {
     <div class="actions"><button class="btn" data-logout="1">تسجيل الخروج</button></div>`;
 }
 
+function nativeNotifOn() {
+  try {
+    if (typeof window.SroNotif === 'undefined' || !window.SroNotif) return null;
+    return window.SroNotif.state() === 'granted';
+  } catch (error) {
+    return null;
+  }
+}
+
 function settingsView() {
   const middle = state.me?.role === 'middle';
   return `${header()}
@@ -998,9 +1007,15 @@ function settingsView() {
     </section>
     <section class="info-card">
       <h3 class="info-title">إشعارات الموبايل</h3>
-      <p class="info-note">لما تشغّلها، هتوصلك إشعارات على الموبايل عن طلبات جديدة، أوردرات مستنية وساطتك، وتغيير حالة أوردراتك، طول ما التطبيق شغال في الخلفية.</p>
-      <div class="fact-line"><span>الحالة</span><b>${state.notifOn ? 'شغالة' : 'مقفولة'}</b></div>
-      <div class="actions"><button class="btn primary" data-enable-notif="1">${state.notifOn ? 'الإشعارات شغالة' : 'شغّل الإشعارات'}</button></div>
+      ${nativeNotifOn() === null
+        ? `<p class="info-note">لما تشغّلها، هتوصلك إشعارات في المتصفح عن طلبات جديدة، أوردرات مستنية وساطتك، وتغيير حالة أوردراتك، طول ما التطبيق شغال في الخلفية.</p>
+           <div class="fact-line"><span>الحالة</span><b>${state.notifOn ? 'شغالة' : 'مقفولة'}</b></div>
+           <div class="actions"><button class="btn primary" data-enable-notif="1">${state.notifOn ? 'الإشعارات شغالة' : 'شغّل الإشعارات'}</button></div>`
+        : `<p class="info-note">التطبيق بيبلّغك في الخلفية عن طلبات جديدة، أوردرات مستنية وساطتك، وتغيير حالة أوردراتك — حتى لو التطبيق مقفول.</p>
+           <div class="fact-line"><span>الحالة</span><b>${nativeNotifOn() ? 'مفتوحة' : 'مقفولة'}</b></div>
+           <div class="actions">${nativeNotifOn()
+             ? `<button class="btn" data-notif-settings="1">إعدادات إشعارات التطبيق</button>`
+             : `<button class="btn primary" data-enable-notif="1">شغّل الإشعارات</button><button class="btn ghost" data-notif-settings="1">إعدادات الإشعارات</button>`}</div>`}
     </section>
     ${state.me?.email ? `<section class="info-card">
       <h3 class="info-title">تنبيهات الإيميل</h3>
@@ -2974,7 +2989,25 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (target.dataset.enableNotif) {
+    if (nativeNotifOn() !== null) {
+      try {
+        window.SroNotif.ask();
+        toast('اسمح بالإشعارات من الرسالة اللي هتظهر، وبعدها هتشتغل.');
+      } catch (error) {
+        toast('مش قادرين نفتح إذن الإشعارات.');
+      }
+      setTimeout(() => render(), 1200);
+      return;
+    }
     enableNotifications();
+    return;
+  }
+  if (target.dataset.notifSettings) {
+    try {
+      window.SroNotif.openSettings();
+    } catch (error) {
+      toast('مش قادرين نفتح إعدادات الإشعارات.');
+    }
     return;
   }
   if (target.dataset.toggleEmailAlerts) {
