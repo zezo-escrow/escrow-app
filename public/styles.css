@@ -804,3 +804,12 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 
 .danger-box { border: 1px solid var(--red); border-radius: 12px; padding: 10px; }
 .danger-note { margin: 0; font-size: 12px; line-height: 1.7; color: var(--ink-2); }
+
+/* ترتيب الإعلانات */
+.sort-bar { display: flex; align-items: center; gap: 6px; margin: 2px 0 8px; flex-wrap: wrap; }
+.sort-label { font-size: 12px; color: var(--ink-2); margin-inline-end: 2px; }
+.sort-chip {
+  padding: 6px 12px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer;
+  background: var(--card); color: var(--ink-2); border: 1px solid var(--hairline);
+}
+.sort-chip.on { background: var(--red); border-color: var(--red); color: #fff; }
