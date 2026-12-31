@@ -1878,6 +1878,46 @@ async function servePublicPage(req, res, pathname) {
     return send(200, pageShell({ title, description, image: `${base}/icon-512.png`, url: `${base}/u/${encodeURIComponent(owner.name)}`, body })) || true;
   }
 
+  const receiptMatch = pathname.match(/^\/r\/([A-Za-z0-9\-]+)\/?$/);
+  if (receiptMatch) {
+    const code = decodeURIComponent(receiptMatch[1]).trim().toUpperCase();
+    const row = await prep(`
+      SELECT o.*, s.name AS seller_name, b.name AS buyer_name, m.name AS middle_name
+      FROM orders o
+      JOIN users s ON s.id = o.seller_id
+      JOIN users b ON b.id = o.buyer_id
+      JOIN users m ON m.id = o.middle_id
+      WHERE upper(o.code) = ?
+    `).get(code);
+    if (!row) {
+      return send(404, pageShell({ title: 'الإيصال مش موجود · Sro Market', description: 'مفيش أوردر بالكود ده.', image: `${base}/icon-512.png`, url: `${base}${pathname}`, body: '<div class="card"><h1>الإيصال مش موجود</h1><p>اتأكد من كود الأوردر.</p><a class="cta" href="/market">شوف السوق</a></div>' })) || true;
+    }
+    const cur = row.currency || 'EGP';
+    const fee = Math.round((Number(row.price) * Number(row.fee_pct)) / 100);
+    const net = Number(row.price) - fee;
+    const doneText = row.status === 'done' ? 'تم التسليم' : 'الأوردر لسه مفتوح';
+    const when = row.status === 'done' && row.done_at ? String(row.done_at).slice(0, 10) : String(row.created_at || '').slice(0, 10);
+    const title = `إيصال أوردر ${row.code} · Sro Market`;
+    const description = `${Number(row.amount).toLocaleString('en-US')} سلك على ${row.server} · ${moneyText(row.price, cur)} · ${doneText}`;
+    const body = `<div class="card">
+      <h1>إيصال أوردر</h1>
+      <p class="code" style="font-size:22px;font-weight:800;letter-spacing:.08em;direction:ltr;text-align:center;margin:6px 0 12px">${escHtml(row.code)}</p>
+      <div class="row"><span>الحالة</span><b style="color:${row.status === 'done' ? '#5ed37a' : 'var(--gold)'}">${escHtml(doneText)}</b></div>
+      <div class="row"><span>السيرفر</span><b>${escHtml(row.server)}</b></div>
+      <div class="row"><span>الكمية</span><b><bdi>${Number(row.amount).toLocaleString('en-US')}</bdi> سلك</b></div>
+      <div class="row"><span>السعر</span><b><bdi>${escHtml(moneyText(row.price, cur))}</bdi></b></div>
+      <div class="row"><span>العمولة (${Number(row.fee_pct)}%)</span><b><bdi>${escHtml(moneyText(fee, cur))}</bdi></b></div>
+      <div class="row"><span>صافي البايع</span><b><bdi>${escHtml(moneyText(net, cur))}</bdi></b></div>
+      <div class="row"><span>البايع</span><b>${escHtml(row.seller_name)}</b></div>
+      <div class="row"><span>المشتري</span><b>${escHtml(row.buyer_name)}</b></div>
+      <div class="row"><span>الوسيط</span><b>${escHtml(row.middle_name)}</b></div>
+      <div class="row"><span>التاريخ</span><b><bdi>${escHtml(when)}</bdi></b></div>
+      <div style="margin-top:10px">${copyBtn}</div>
+      <a class="cta" href="/">افتح التطبيق</a>
+    </div>${copyScript}`;
+    return send(200, pageShell({ title, description, image: `${base}/icon-512.png`, url: `${base}/r/${encodeURIComponent(row.code)}`, body })) || true;
+  }
+
   if (pathname === '/market' || pathname === '/market/') {
     const perServer = await prep(`
       SELECT server,
