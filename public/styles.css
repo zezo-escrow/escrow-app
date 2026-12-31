@@ -829,3 +829,10 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .stat-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .stat-table th, .stat-table td { padding: 8px 10px; text-align: start; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
 .stat-table th { color: var(--ink-2); font-weight: 600; font-size: 12px; }
+
+/* حاسبة العمولة على الإعلان */
+.fee-calc { margin: 10px 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--hairline); }
+.fee-line { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--ink-2); padding: 3px 0; }
+.fee-line b { color: var(--ink); font-weight: 700; }
+.fee-line.net { border-top: 1px solid var(--hairline); margin-top: 6px; padding-top: 8px; }
+.fee-line.net b { color: var(--gold); }
