@@ -1867,7 +1867,7 @@ async function servePublicPage(req, res, pathname) {
     const body = `<div class="card">
       <h1>${escHtml(owner.name)}</h1>
       <p class="meta">عضو من <bdi>${escHtml(since)}</bdi>${owner.role === 'middle' ? ' · وسيط مسؤول' : ''}</p>
-      ${rateCount ? `<div class="row"><span>تقييم البايع</span><b><bdi>${rateAvg}</bdi> / 5 <i style="font-style:normal;color:var(--ink-2);font-size:12px">· من <bdi>${rateCount}</bdi></i></b></div>` : ''}
+      ${rateCount ? `<div class="row"><span>التقييم</span><b><bdi>${rateAvg}</bdi> / 5 <i style="font-style:normal;color:var(--ink-2);font-size:12px">· من <bdi>${rateCount}</bdi></i></b></div>` : ''}
       <div class="row"><span>صفقات باعها وخلصت</span><b><bdi>${deals}</bdi></b></div>
       <div class="row"><span>صفقات اشترى فيها وخلصت</span><b><bdi>${buys}</bdi></b></div>
       <a class="cta" href="/">افتح السوق</a>
