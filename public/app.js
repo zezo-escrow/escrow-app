@@ -2731,6 +2731,7 @@ async function openFromLink() {
     const { offer } = await api('/api/offers/' + adId);
     if (offer) {
       state.selectedOffer = offer;
+      pushHistory(state.view);
       state.view = 'offer';
       render();
       try { history.replaceState(null, '', '/'); } catch {}
@@ -2789,6 +2790,34 @@ async function boot() {
   }, 30000);
 }
 
+// ستاك تنقّل حقيقي: كل صفحة بتتفتح بتتسجل مرة واحدة، والرجوع بيطلع عنصر واحد
+// من غير ما يرجّع الصفحة اللي سبتها تاني.
+let navBacking = false;
+
+function pushHistory(view) {
+  if (!view) return;
+  const stack = state.history || (state.history = []);
+  if (stack[stack.length - 1] !== view) stack.push(view);
+  if (stack.length > 30) stack.splice(0, stack.length - 30);
+}
+
+function goBack() {
+  const stack = state.history || [];
+  while (stack.length && stack[stack.length - 1] === state.view) stack.pop();
+  const prev = stack.pop();
+  if (!prev) {
+    if (state.view !== 'home') {
+      navBacking = true;
+      try { go('home'); } finally { navBacking = false; }
+      return true;
+    }
+    return false;
+  }
+  navBacking = true;
+  try { go(prev); } finally { navBacking = false; }
+  return true;
+}
+
 function go(view) {
   if (!state.me && GATED_VIEWS.includes(view)) {
     state.view = 'auth';
@@ -2798,9 +2827,7 @@ function go(view) {
     render();
     return;
   }
-  if (view !== state.view) {
-    state.history = (state.history || []).concat(state.view).slice(-20);
-  }
+  if (view !== state.view && !navBacking) pushHistory(state.view);
   state.view = view;
   state.error = '';
   stopPolling();
@@ -3026,8 +3053,7 @@ app.addEventListener('click', async (event) => {
       await loadSupport().catch(() => {});
       return render();
     }
-    const prev = (state.history || []).pop();
-    return go(prev && prev !== state.view ? prev : 'home');
+    return goBack();
   }
   if (target.dataset.requestAccept || target.dataset.requestReject) {
     const id = target.dataset.requestAccept || target.dataset.requestReject;
@@ -3481,6 +3507,7 @@ app.addEventListener('click', async (event) => {
     await api('/api/logout', { method: 'POST' });
     state.me = null;
     state.orders = [];
+    state.history = [];
     state.view = 'home';
     await loadAll().catch(() => {});
     return render();
@@ -3726,6 +3753,7 @@ app.addEventListener('submit', async (event) => {
       applyChrome();
       await loadAll().catch(() => {});
       await loadAlerts().catch(() => {});
+      state.history = [];
       state.view = 'home';
       render();
       toast('تم تفعيل حسابك.');
@@ -3774,6 +3802,7 @@ app.addEventListener('submit', async (event) => {
       await loadAll();
       await loadAlerts();
       state.busy = false;
+      state.history = [];
       state.view = 'home';
       render();
     } catch (error) {
@@ -3875,11 +3904,13 @@ app.addEventListener('submit', async (event) => {
       if (edit) {
         state.editing = null;
         state.selectedOffer = (saved && saved.offer) || (state.offers || []).find((o) => o.id === edit.id) || null;
+        pushHistory(state.view);
         state.view = 'offer';
         render();
         toast('الإعلان اتعدل.');
         return;
       }
+      pushHistory(state.view);
       state.view = 'offers';
       render();
       toast('الإعلان اتنشر.');
@@ -4003,19 +4034,10 @@ function attachPullToRefresh() {
 // عشان التطبيق يسأل «هل تريد الخروج من التطبيق؟».
 window.__sroBack = function () {
   try {
-    const view = state.view || 'home';
     if (state.report) { state.report = null; go('offer'); return true; }
     if (state.editing) { state.editing = null; go('myads'); return true; }
-    if (view !== 'home' && !TAB_VIEWS.includes(view)) {
-      const prev = (state.history || []).pop();
-      go(prev && prev !== view ? prev : 'home');
-      return true;
-    }
-    if (TAB_VIEWS.includes(view) && view !== 'home') {
-      go('home');
-      return true;
-    }
-    return false;
+    if ((state.view || 'home') === 'home') return false;
+    return goBack();
   } catch (error) {
     return false;
   }
