@@ -613,7 +613,7 @@ function fab() {
 function homeInfo() {
   const fee = state.feePct || 5;
   const servers = (state.servers || []).slice(0, 8);
-  return `${emailVerifyBanner()}<section class="hero">
+  return `${emailVerifyBanner()}${pushPromptBlock()}<section class="hero">
     <h2 class="hero-title">اول تطبيق وساطة لسيرفرات سيلك رود</h2>
     <p class="hero-text">السلك بيتقفل عند الوسيط، والفلوس بتتقفل عنده كمان، ومحدش بيستلم حقه غير لما التاني يخلّص. الوسيط بياخد عمولة ${fee}% بس على كل أوردر.</p>
     <div class="hero-stats">
@@ -2654,6 +2654,71 @@ async function loadAlerts() {
   }
 }
 
+// ===== إشعارات فورية على المتصفح (Web Push) =====
+function pushSupported() {
+  return typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof PushManager !== 'undefined';
+}
+
+function isIos() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+}
+
+function isStandalone() {
+  return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+}
+
+function pushStateNow() {
+  if (!pushSupported()) return isIos() && !isStandalone() ? 'ios-needs-install' : 'unsupported';
+  if (isIos() && !isStandalone()) return 'ios-needs-install';
+  if (typeof Notification === 'undefined') return 'unsupported';
+  if (Notification.permission === 'denied') return 'blocked';
+  if (Notification.permission === 'granted') return state.pushOn ? 'on' : 'granted';
+  return 'ask';
+}
+
+async function enablePush() {
+  if (!pushSupported()) return false;
+  try {
+    if (typeof Notification === 'undefined') return false;
+    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') return false;
+    const reg = await navigator.serviceWorker.ready;
+    const keyRes = await api('/api/push/key');
+    if (!keyRes || !keyRes.publicKey) return false;
+    const raw = atob(keyRes.publicKey.replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+    }
+    await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+    state.pushOn = true;
+    try { localStorage.setItem('sm.push', '1'); } catch (error) {}
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+/** بيظهر طلب الإذن في اللحظة الصح: بعد ما المستخدم يعمل حاجة، مش أول ما يفتح. */
+function pushPromptBlock() {
+  if (!state.me) return '';
+  const st = pushStateNow();
+  if (st === 'on' || st === 'unsupported' || st === 'blocked') return '';
+  if (st === 'ios-needs-install') {
+    return `<div class="push-card">
+      <div class="push-text"><b>شغّل الإشعارات على الآيفون</b>
+      <span>من سفاري اضغط «مشاركة» ثم «إضافة إلى الشاشة الرئيسية»، وبعدها افتح التطبيق من الأيقونة وشغّل الإشعارات.</span></div>
+    </div>`;
+  }
+  return `<div class="push-card">
+    <div class="push-text"><b>خليك عارف أول ما يحصل حاجة</b>
+    <span>شغّل الإشعارات عشان يوصلك على طول: طلب أوردر جديد، أو موافقة أو رفض على طلبك.</span></div>
+    <button class="btn small primary" type="button" data-enable-push="1">شغّل الإشعارات</button>
+  </div>`;
+}
+
 function notifyUser(title, body) {
   try {
     const n = new Notification(title, { body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'sromarket' });
@@ -2835,6 +2900,7 @@ async function boot() {
   await loadAlerts();
   await loadFavorites().catch(() => {});
   try { state.notifOn = localStorage.getItem('sm.notif') === '1'; } catch {}
+  try { state.pushOn = localStorage.getItem('sm.push') === '1'; } catch {}
   if (state.notifOn && typeof Notification !== 'undefined' && Notification.permission !== 'granted') state.notifOn = false;
   trackOrderStatuses();
   if (await openFromLink()) return;
@@ -3111,6 +3177,12 @@ app.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;
 
+  if (target.dataset.enablePush) {
+    const ok = await enablePush();
+    toast(ok ? 'الإشعارات اتشغلت.' : 'مقدرناش نشغل الإشعارات. اتأكد من إذن الإشعارات في إعدادات المتصفح.');
+    render();
+    return;
+  }
   if (target.dataset.resendVerifyPublic) {
     const email = state.verifyEmail || '';
     state.busy = true;
