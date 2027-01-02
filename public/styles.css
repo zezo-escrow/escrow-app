@@ -991,3 +991,21 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   #offerForm select { width: 100%; }
   #offerForm > .photo-pick { display: flex; align-items: center; gap: 10px; justify-content: flex-start; }
 }
+
+/* شاشة الافتتاح */
+.splash {
+  position: fixed; inset: 0; z-index: 9999;
+  display: grid; place-content: center; justify-items: center; gap: 14px;
+  background: var(--page);
+  transition: opacity .4s ease;
+}
+.splash.out { opacity: 0; pointer-events: none; }
+.splash-logo { width: 104px; height: 104px; border-radius: 24px; display: block; }
+.splash-slogan {
+  margin: 0; max-width: 280px; text-align: center;
+  font-size: 15px; line-height: 1.55; color: var(--ink-2);
+}
+@media (min-width: 900px) {
+  .splash-logo { width: 132px; height: 132px; border-radius: 30px; }
+  .splash-slogan { max-width: 460px; font-size: 19px; }
+}
