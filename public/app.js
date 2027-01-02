@@ -599,7 +599,7 @@ function homeInfo() {
 
 
   <section class="app-dl">
-    <img class="app-dl-icon" src="/icon-192.png" alt="Sro Market" />
+    <img class="app-dl-icon" src="/logo-mark.png" alt="Sro Market" />
     <div class="app-dl-body">
       <div class="app-dl-head"><b>حمّل تطبيق Sro Market</b><span class="app-dl-ver">v${APP_VERSION}</span></div>
       <p class="app-dl-line">اول تطبيق وساطة لسيرفرات سيلك رود</p>
