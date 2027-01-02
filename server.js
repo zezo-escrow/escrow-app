@@ -986,8 +986,9 @@ function totpVerify(secret, code) {
 }
 
 // أكواد استرجاع لمرة واحدة: بتتخزن مشفرة، وبتظهر للمستخدم مرة واحدة بس وقت إنشائها.
-// جهاز موثوق: بعد ما الكود يتقبل مرة، الجهاز بيفضل موثوق 30 يوم بدل ما يطلب كود كل مرة.
-const TRUST_DAYS = 30;
+// جهاز موثوق: بعد ما الكود يتقبل مرة، الجهاز بيفضل موثوق من غير مدة.
+// بيتشال بس لو خرج من الحساب، أو اتعمل استرجاع باسورد، أو التحقق اتقفل واتشغّل تاني.
+const TRUST_DAYS = 730;
 const hashDeviceToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 function setTrustCookie(res, token) {
@@ -996,19 +997,17 @@ function setTrustCookie(res, token) {
 
 async function trustDevice(res, req, userId) {
   const token = crypto.randomBytes(32).toString('hex');
-  const expires = new Date(Date.now() + TRUST_DAYS * 24 * 3600 * 1000).toISOString();
   await prep('INSERT INTO trusted_devices(user_id, token_hash, user_agent, created_at, expires_at) VALUES(?,?,?,?,?)')
-    .run(userId, hashDeviceToken(token), String(req.headers['user-agent'] || '').slice(0, 160), now(), expires);
+    .run(userId, hashDeviceToken(token), String(req.headers['user-agent'] || '').slice(0, 160), now(), 'never');
   setTrustCookie(res, token);
 }
 
+// الثقة مالهاش مدة: الجهاز بيفضل موثوق لحد ما يتشال بقرار (خروج، استرجاع، أو إعادة تشغيل التحقق).
 async function isTrustedDevice(req, userId) {
   const token = parseCookies(req).tfa;
   if (!token) return false;
-  const row = await prep('SELECT id, expires_at FROM trusted_devices WHERE user_id = ? AND token_hash = ?').get(userId, hashDeviceToken(token));
-  if (!row) return false;
-  if (Date.parse(row.expires_at) < Date.now()) return false;
-  return true;
+  const row = await prep('SELECT id FROM trusted_devices WHERE user_id = ? AND token_hash = ?').get(userId, hashDeviceToken(token));
+  return !!row;
 }
 
 function makeRecoveryCode() {
@@ -1472,6 +1471,9 @@ async function handleApi(req, res, pathname) {
     if (!candidate) return json(res, 400, { error: 'ابدأ إعداد الـ2FA الأول.' });
     if (!totpVerify(candidate, body.code)) return json(res, 400, { error: 'الكود غلط. اتأكد من الساعة في موبايلك وجرب تاني.' });
     await prep('UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_on = 1 WHERE id = ?').run(candidate, user.id);
+    // التحقق اتشغّل من جديد: كل الأجهزة القديمة لازم تسأل عن الكود تاني، والجهاز ده بس يفضل موثوق.
+    await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(user.id);
+    await trustDevice(res, req, user.id).catch(() => {});
     return json(res, 200, { ok: true, totpOn: true });
   }
 
@@ -1482,6 +1484,7 @@ async function handleApi(req, res, pathname) {
     if (!row || !checkPassword(String(body.password || ''), row.pass_hash)) return json(res, 400, { error: 'الباسورد غلط.' });
     await prep('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(user.id);
     await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(user.id);
+    res.setHeader('set-cookie', 'tfa=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
     return json(res, 200, { ok: true, totpOn: false });
   }
 
@@ -2095,6 +2098,11 @@ async function handleApi(req, res, pathname) {
     const bearer = String(req.headers.authorization || '');
     if (bearer.toLowerCase().startsWith('bearer ')) {
       await prep('DELETE FROM device_tokens WHERE token = ?').run(bearer.slice(7).trim());
+    }
+    const trustTok = parseCookies(req).tfa;
+    if (trustTok) {
+      await prep('DELETE FROM trusted_devices WHERE token_hash = ?').run(hashDeviceToken(trustTok));
+      res.setHeader('set-cookie', 'tfa=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
     }
     const token = parseCookies(req).sid;
     if (token) await prep('DELETE FROM sessions WHERE token = ?').run(token);
