@@ -1317,6 +1317,7 @@ function notifySettingsSection() {
 function meFrom(me) {
   if (!me || !me.user) return null;
   const on = typeof me.totpOn === 'boolean' ? me.totpOn : Number(me.user.totp_on) === 1;
+  state.totpDebug = me.totpDebug || null;
   return { ...me.user, totpOn: on };
 }
 
