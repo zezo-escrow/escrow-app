@@ -950,7 +950,8 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
     padding-bottom: 24px;
   }
   .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .app form, .auth, .offline { max-width: 720px; margin-inline: auto; }
+  .app form { max-width: 760px; }
+  .auth, .offline { max-width: 720px; margin-inline: auto; }
   .chat { max-height: 460px; }
   .steps { max-width: 760px; }
 }
