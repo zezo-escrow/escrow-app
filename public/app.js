@@ -120,7 +120,7 @@ function timeAgo(iso) {
 
 
 /* ===== اللغة والثيم ===== */
-let APP_VERSION = '1.0.1';
+let APP_VERSION = '';
 
 const LANGS = [
   { key: 'ar', label: 'العربي' },
@@ -165,6 +165,9 @@ function translateText(raw) {
   const trimmed = text.trim();
   if (!trimmed) return raw;
   if (table[trimmed]) return text.replace(trimmed, table[trimmed]);
+  // ممنوع استبدال كلمات جوه جملة: بيطلع نص مخلوط نص عربي ونص إنجليزي.
+  // الترجمة بتحصل للنص الكامل بس (أو لسطر قصير من غير علامات ترقيم).
+  if (trimmed.length > 32 || /[،.؟!;:]/.test(trimmed)) return raw;
   let out = text;
   const keys = Object.keys(table)
     .filter((k) => k.length >= 3 && out.includes(k))
@@ -2654,7 +2657,7 @@ function aboutView() {
     <h2>عن التطبيق</h2>
     <div class="card static facts-card">
       <div class="fact-line"><span>الاسم</span><b>SRO MARKET</b></div>
-      <div class="fact-line"><span>الإصدار</span><b dir="ltr">1.0.0</b></div>
+      <div class="fact-line"><span>الإصدار</span><b dir="ltr">${APP_VERSION}</b></div>
       <div class="fact-line"><span>التخصص</span><b>وساطة سلك سلك رود</b></div>
       <div class="fact-line"><span>العمولة</span><b>${state.feePct}% من صافي البايع</b></div>
     </div>
