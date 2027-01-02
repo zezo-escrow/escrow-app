@@ -898,3 +898,72 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 /* صفوف الإشعارات: كل صف بيتفتح */
 .notice-row { width: 100%; text-align: inherit; font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }
 .notice-row .row-icon { color: var(--red); }
+
+/* ===================== نسخة الموقع للكمبيوتر ===================== */
+@media (min-width: 900px) {
+  .app {
+    max-width: 980px;
+    padding: 86px 30px 48px;
+    border-inline: 1px solid var(--hairline);
+  }
+  /* الشريط اللي تحت في الموبايل يبقى شريط علوي ثابت في الموقع */
+  .tabbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 8px 18px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: var(--page);
+    border-top: 0;
+    border-bottom: 1px solid var(--hairline);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+    z-index: 12;
+  }
+  .tab {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    font-size: 13.5px;
+    border-radius: 12px;
+  }
+  .tab:hover { background: var(--sand); }
+  .tab svg { width: 18px; height: 18px; }
+  .fab.center {
+    position: fixed;
+    left: 28px;
+    right: auto;
+    bottom: 28px;
+    transform: none;
+  }
+  .toast { bottom: 28px; }
+  .chips { flex-wrap: wrap; overflow: visible; }
+  .listings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    padding-bottom: 24px;
+  }
+  .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .app form, .auth, .offline { max-width: 720px; margin-inline: auto; }
+  .chat { max-height: 460px; }
+  .steps { max-width: 760px; }
+}
+
+@media (min-width: 1280px) {
+  .app { max-width: 1080px; }
+  .tabbar { max-width: 1080px; }
+}
+
+/* الموقع: تحكمات الفورم بعرض واحد مرتب */
+@media (min-width: 900px) {
+  #offerForm .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+  #offerForm .seg > button { justify-content: center; }
+  #offerForm .photo-pick { align-items: flex-start; }
+  .listing { align-items: center; }
+}
