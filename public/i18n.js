@@ -27,6 +27,7 @@ window.I18N = {"en":{"أسماء السيرفرات هتتضاف قريب، وب
       "كمية الجولد لازم تكون مضاعفات 100m.": "The gold quantity must be a multiple of 100m.",
       "الكمية لازم تكون مضاعفات 100m.": "The quantity must be a multiple of 100m.",
       "بضغطك على «اطلب أوردر» انت موافق على": "By tapping «Request order» you agree to",
+      "اول تطبيق وساطة لسيرفرات سيلك رود": "The first escrow app for Silkroad servers",
       "أوافق على الاتفاقية وأكمل الطلب": "I agree and complete the order",
       "اقرا الاتفاقية": "Read the terms",
       "أوافق على الاتفاقية وأقبل": "I agree and accept",
@@ -63,6 +64,7 @@ window.I18N = {"en":{"أسماء السيرفرات هتتضاف قريب، وب
       ". الموافقة بتتسجل على حسابك مرة واحدة وبعدها كل حاجة تفتح.": ". Onay hesabına bir kez kaydedilir, sonrasında her şey açılır.",
       "بالموافقة انت موافق على": "Onaylayarak şunu kabul edersin",
       "بضغطك على «اطلب أوردر» انت موافق على": "«Sipariş iste» düğmesine basarak şunu kabul edersin",
+      "اول تطبيق وساطة لسيرفرات سيلك رود": "Silkroad sunucuları için ilk aracılık uygulaması",
     },
   };
   Object.keys(extra).forEach(function (lang) {
