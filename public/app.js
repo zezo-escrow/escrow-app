@@ -1169,6 +1169,74 @@ function nativeNotifOn() {
   }
 }
 
+// أسماء أنواع الإشعارات بالعربي (والترجمة بتيجي من قاموس i18n على نفس النص)
+const NOTICE_LABELS = {
+  order_request: 'طلب أوردر جديد على إعلانك',
+  admin_order_request: 'طلب أوردر جديد في السوق',
+  middle: 'أوردر مستني وساطتك',
+  order_request_sent: 'طلبك اتبعت لصاحب الإعلان',
+  order_rejected: 'طلبك اترفض',
+  order_open: 'أوردرك اتفتح',
+  order_status: 'تحديث حالة أوردرك',
+  message: 'رسائل الشات على الأوردر',
+  support: 'ردود الدعم والمساعدة',
+  info: 'أخبار وإعلانات السوق',
+  warn: 'رسائل المسؤول',
+};
+
+function notifyTypesForRole() {
+  const prefs = state.notifyPrefs;
+  const middle = state.me?.role === 'middle';
+  const list = (prefs && Array.isArray(prefs.types) ? prefs.types : Object.keys(NOTICE_LABELS).map((key) => ({ key, audience: 'all', locked: key === 'warn' })));
+  return list.filter((item) => item.audience === 'all' || (middle ? item.audience === 'middle' : item.audience === 'user'));
+}
+
+function notifyOn(key) {
+  const prefs = state.notifyPrefs;
+  if (!prefs) return true;
+  if (prefs.master === false) return false;
+  return !(Array.isArray(prefs.off) && prefs.off.includes(key));
+}
+
+/** بيوقف اشتراك الويب الحقيقي، مش بس بيخفي الشارة. */
+async function stopWebPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await fetch('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+  } catch (error) {
+  }
+}
+
+function notifySettingsSection() {
+  const prefs = state.notifyPrefs;
+  const master = !prefs || prefs.master !== false;
+  const rows = notifyTypesForRole().map((item) => {
+    const label = NOTICE_LABELS[item.key] || item.key;
+    if (item.locked) {
+      return `<div class="notif-row"><span>${label}</span><b class="notif-locked">واصل دايمًا</b></div>`;
+    }
+    const on = master && notifyOn(item.key);
+    return `<div class="notif-row"><span>${label}</span><button class="btn notif-sw ${on ? 'primary' : ''}" data-notify-type="${item.key}" ${master ? '' : 'disabled'}>${on ? 'شغال' : 'مقفول'}</button></div>`;
+  }).join('');
+  return `<section class="info-card">
+      <h3 class="info-title">أنواع الإشعارات</h3>
+      <p class="info-note">اختار اللي يوصلك. اللي تقفله مش هيتبعتلك أصلاً — لا إشعار على الموبايل ولا سطر في قائمة الإشعارات.</p>
+      <div class="fact-line"><span>كل الإشعارات</span><b>${master ? 'شغالة' : 'مقفولة'}</b></div>
+      <div class="actions"><button class="btn ${master ? 'ghost' : 'primary'}" data-notify-master="1">${master ? 'اقفل كل الإشعارات' : 'شغّل كل الإشعارات'}</button></div>
+      <div class="notif-list">${rows}</div>
+      <p class="info-note">رسائل المسؤول بتوصل دايمًا ومش بتتقفل، عشان لو الإدارة احتاجت تكلمك توصلَك.</p>
+    </section>
+    `;
+}
+
 function settingsView() {
   const middle = state.me?.role === 'middle';
   return `${header()}
@@ -1185,6 +1253,7 @@ function settingsView() {
         ${LANGS.map((item) => `<button class="${(state.lang || 'ar') === item.key ? 'on' : ''}" data-lang-set="${item.key}">${item.label}</button>`).join('')}
       </div>
     </section>
+    ${notifySettingsSection()}
     <section class="info-card">
       <h3 class="info-title">إشعارات الموبايل</h3>
       ${nativeNotifOn() === null
@@ -2873,6 +2942,11 @@ async function boot() {
     state.me = me.user;
     state.feePct = me.feePct;
     state.notices = me.notices || [];
+    try {
+      state.notifyPrefs = await api('/api/notify-prefs');
+    } catch (error) {
+      state.notifyPrefs = null;
+    }
     if (me.user?.lang) state.lang = me.user.lang;
     if (me.user?.theme) state.theme = me.user.theme;
   } catch (error) {
@@ -3590,6 +3664,44 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast('مش قادرين نفتح إعدادات الإشعارات.');
     }
+    return;
+  }
+  if (target.dataset.notifyMaster) {
+    const prefs = state.notifyPrefs || { master: true, off: [] };
+    const next = !(prefs.master !== false);
+    try {
+      const res = await api('/api/notify-prefs', { method: 'POST', body: { master: next, off: prefs.off || [] } });
+      state.notifyPrefs = { ...prefs, master: res.master, off: res.off || [] };
+      if (!res.master) {
+        await stopWebPush();
+        toast('كل الإشعارات مقفولة، ومفيش حاجة هتتبعتلك.');
+      } else {
+        toast('الإشعارات رجعت تشتغل.');
+        try {
+          if (Notification.permission === 'granted') await enableNotifications(true);
+        } catch (error) {
+        }
+      }
+    } catch (error) {
+      toast(error.message || 'مش قادرين نحفظ الاختيار.');
+    }
+    render();
+    return;
+  }
+  if (target.dataset.notifyType) {
+    const key = target.dataset.notifyType;
+    const prefs = state.notifyPrefs || { master: true, off: [] };
+    const off = new Set(prefs.off || []);
+    if (off.has(key)) off.delete(key);
+    else off.add(key);
+    try {
+      const res = await api('/api/notify-prefs', { method: 'POST', body: { master: prefs.master !== false, off: [...off] } });
+      state.notifyPrefs = { ...prefs, master: res.master, off: res.off || [] };
+      toast(off.has(key) ? 'النوع ده اتقفل.' : 'النوع ده رجع شغال.');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نحفظ الاختيار.');
+    }
+    render();
     return;
   }
   if (target.dataset.toggleEmailAlerts) {
