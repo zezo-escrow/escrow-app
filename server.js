@@ -593,6 +593,8 @@ async function currentUser(req) {
     phone: row.phone || null, agreedAt: row.agreed_at || null,
     email: row.email || null, emailVerified: !!row.email_verified_at, emailSoft: Number(row.email_soft || 0) === 1, emailAlerts: Number(row.email_alerts == null ? 1 : row.email_alerts) === 1,
     blockedAds: !!row.blocked_ads, warnCount: Number(row.warn_count || 0),
+    // حالة التحقق بخطوتين لازم تطلع مع بيانات الحساب: كل الشاشات كانت بتقراها من هنا.
+    totp_on: Number(row.totp_on || 0), totpOn: Number(row.totp_on || 0) === 1,
   };
 }
 
