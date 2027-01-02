@@ -970,3 +970,19 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   #offerForm .photo-pick { align-items: flex-start; }
   .listing { align-items: center; }
 }
+
+/* الموقع: فورم الإعلان عمودين فوق وباقي الحقول بعرض واحد */
+@media (min-width: 900px) {
+  #offerForm {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 14px 18px;
+    align-items: start;
+  }
+  #offerForm > * { grid-column: 1 / -1; }
+  #offerForm > .photo-pick { grid-column: 1; }
+  #offerForm > .field:nth-child(2) { grid-column: 2; }
+  #offerForm > .photo-pick { margin: 0; }
+  #offerForm > .photo-pick .photo-preview { width: 96px; height: 96px; }
+  #offerForm > .actions { margin-top: 4px; }
+}
