@@ -1009,3 +1009,10 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   .splash-logo { width: 132px; height: 132px; border-radius: 30px; }
   .splash-slogan { max-width: 460px; font-size: 19px; }
 }
+
+/* تطبيق الآيفون من الشاشة الرئيسية: مساحة للناچ والشريط */
+@media (display-mode: standalone) {
+  .app { padding-top: calc(18px + env(safe-area-inset-top)); }
+  .tabbar { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+  .splash { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+}
