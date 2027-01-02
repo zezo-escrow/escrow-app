@@ -3496,8 +3496,8 @@ async function sendSitemap(req, res, pathname) {
     return send(`<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${kids.map((k) => `  <sitemap><loc>${base}${k}</loc><lastmod>${today}</lastmod></sitemap>`).join('\n')}\n</sitemapindex>\n`);
   }
   if (pathname === '/sitemap-pages.xml') {
-    const pages = ['/', '/offers', '/market', '/faq', '/about', '/agreement', '/privacy', '/reviews'];
-    const rows = pages.map((p) => `  <url><loc>${base}${p}</loc><lastmod>${today}</lastmod><changefreq>${p === '/' || p === '/offers' ? 'daily' : 'monthly'}</changefreq><priority>${p === '/' ? '1.0' : p === '/offers' || p === '/market' ? '0.9' : '0.5'}</priority></url>`).join('\n');
+    const pages = ['/', '/offers', '/market', '/download', '/faq', '/about', '/agreement', '/privacy', '/reviews'];
+    const rows = pages.map((p) => `  <url><loc>${base}${p}</loc><lastmod>${today}</lastmod><changefreq>${p === '/' || p === '/offers' ? 'daily' : 'monthly'}</changefreq><priority>${p === '/' ? '1.0' : p === '/offers' || p === '/market' ? '0.9' : p === '/download' ? '0.8' : '0.5'}</priority></url>`).join('\n');
     return send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows}\n</urlset>\n`);
   }
   if (pathname === '/sitemap-ads.xml') {
@@ -3563,6 +3563,7 @@ ${(jsonld || []).map((item) => jsonLdTag(item)).join('\n')}
 <a class="brand" href="/"><img src="/logo.svg" alt="" /><b>SRO MARKET</b></a>
 ${body}
 <p class="foot">اول تطبيق وساطة لسيرفرات سيلك رود · السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا</p>
+<p class="foot"><a href="/download" style="color:inherit">تحميل تطبيق Sro Market</a> · <a href="/offers" style="color:inherit">السوق</a> · <a href="/faq" style="color:inherit">أسئلة شائعة</a></p>
 </div></body></html>`;
 }
 
@@ -3791,6 +3792,65 @@ async function servePublicPage(req, res, pathname) {
       url: `${base}/market`,
       body,
       jsonld: mkLd,
+    })) || true;
+  }
+
+  if (pathname === '/download' || pathname === '/download/') {
+    let ver = {};
+    try { ver = JSON.parse(fs.readFileSync(path.join(publicDir, 'app-version.json'), 'utf8')) || {}; } catch (error) { ver = {}; }
+    const vName = String(ver.versionName || '1.0.11');
+    const vSize = Number(ver.size) || 2130350;
+    const sizeMb = (vSize / 1048576).toFixed(1);
+    const body = `<div class="card">
+  <h1>تحميل تطبيق Sro Market</h1>
+  <p>Sro Market تطبيق وساطة للسلك والجولد على سيرفرات سيلك رود. الوسيط بيمسك السلك والفلوس لحد ما البايع والمشتري يخلصوا، والعمولة 5% بس على كل أوردر. نزّل التطبيق وابقى متابع إعلانات السوق وأوردراتك من الموبايل.</p>
+  <div class="row"><span>النسخة</span><b>v${escHtml(vName)}</b></div>
+  <div class="row"><span>حجم الملف</span><b><bdi>${escHtml(sizeMb)}</bdi> ميجا</b></div>
+  <div class="row"><span>يشتغل على</span><b>أندرويد 6 أو أحدث</b></div>
+  <div class="row"><span>السعر</span><b>مجاني</b></div>
+  <a class="cta" href="/sromarket.apk" download>نزّل ملف APK</a>
+</div>
+<h2>إزاي تثبّت التطبيق على أندرويد</h2>
+<div class="card"><ol>
+  <li>اضغط «نزّل ملف APK» فوق، واستنى التحميل يخلص.</li>
+  <li>افتح الملف من شريط التنزيلات في الموبايل.</li>
+  <li>لو الموبايل سأل عن تثبيت من مصدر مش معروف، اسمح للتثبيت مرة واحدة.</li>
+  <li>اضغط «تثبيت» وافتح التطبيق، واعمل حساب باسم وكلمة سر.</li>
+</ol></div>
+<h2>لو معاك آيفون</h2>
+<div class="card"><p>افتح <bdi>sromarket.online</bdi> من سفاري، اضغط زرار المشاركة، واختار «إضافة إلى الشاشة الرئيسية». التطبيق هيشتغل زي التطبيقات العادية على شاشتك.</p></div>
+<h2>أسئلة عن التطبيق</h2>
+<div class="card">
+  <p><b>التطبيق بفلوس؟</b> لأ، التحميل مجاني، والعمولة 5% بس بتتخصم من اللي بيستلم الفلوس وقت الأوردر.</p>
+  <p><b>ينفع أشتري وأبيع من الموقع من غير ما أنزّل التطبيق؟</b> ينفع، <a href="/offers">السوق</a> شغال من المتصفح عادي، والتطبيق بيديك إشعارات أسرع.</p>
+  <p><b>إيه اللي بيحصل لو حصل خلاف على أوردر؟</b> الوسيط بيوقف الأوردر لحد ما الطرفين يتفقوا، والفلوس والسلك بيفضلوا عنده.</p>
+</div>
+<a class="ghost" href="/offers">شوف السوق</a>`;
+    const dlLd = [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: 'Sro Market',
+        alternateName: ['SRO MARKET', 'SroMarket'],
+        applicationCategory: 'FinanceApplication',
+        operatingSystem: 'Android 6.0+',
+        softwareVersion: vName,
+        fileSize: `${vSize} B`,
+        downloadUrl: `${base}/sromarket.apk`,
+        installUrl: `${base}/download`,
+        inLanguage: ['ar', 'en', 'tr'],
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'EGP' },
+        publisher: { '@type': 'Organization', name: 'Sro Market', url: `${base}/` },
+      },
+      breadcrumbJsonLd(base, [{ name: 'الرئيسية', path: '/' }, { name: 'تحميل التطبيق', path: '/download' }]),
+    ];
+    return send(200, pageShell({
+      title: 'تحميل تطبيق Sro Market · وساطة سلك وجولد في سيرفرات سيلك رود',
+      description: 'نزّل تطبيق Sro Market للأندرويد: وساطة سلك وجولد على سيرفرات سيلك رود، عمولة 5% بس، وإشعارات أوردراتك على الموبايل. خطوات التثبيت ولو معاك آيفون.',
+      image: `${base}/og.png`,
+      url: `${base}/download`,
+      body,
+      jsonld: dlLd,
     })) || true;
   }
 
