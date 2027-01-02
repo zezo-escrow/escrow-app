@@ -609,7 +609,7 @@ function fab() {
 function homeInfo() {
   const fee = state.feePct || 5;
   const servers = (state.servers || []).slice(0, 8);
-  return `<section class="hero">
+  return `${emailVerifyBanner()}<section class="hero">
     <h2 class="hero-title">اول تطبيق وساطة لسيرفرات سيلك رود</h2>
     <p class="hero-text">السلك بيتقفل عند الوسيط، والفلوس بتتقفل عنده كمان، ومحدش بيستلم حقه غير لما التاني يخلّص. الوسيط بياخد عمولة ${fee}% بس على كل أوردر.</p>
     <div class="hero-stats">
@@ -2015,6 +2015,31 @@ async function sendRating() {
   }
 }
 
+function emailVerifyBanner() {
+  const me = state.me;
+  if (!me || !me.email || me.emailVerified) return '';
+  return `<div class="verify-bar" role="status">
+    <div class="verify-text">
+      <b>إيميلك مش متأكد</b>
+      <span>بعتنا لينك على <bdi dir="ltr">${esc(me.email)}</bdi>. افتحه وأكد حسابك.</span>
+    </div>
+    <button class="btn small primary" type="button" data-resend-verify="1" ${state.busy ? 'disabled' : ''}>ابعت اللينك تاني</button>
+  </div>`;
+}
+
+function verifyToastFromUrl() {
+  try {
+    const params = new URLSearchParams(location.search);
+    const v = params.get('verify');
+    if (!v) return;
+    history.replaceState({}, '', location.pathname + location.hash);
+    if (v === 'ok') toast('إيميلك اتأكد، حسابك اتفعّل.');
+    else if (v === 'bad') toast('لينك التأكيد مش صحيح أو استخدم قبل كده.');
+    else toast('لينك التأكيد ناقص.');
+  } catch (error) {
+  }
+}
+
 function chatTime(value) {
   try {
     const d = new Date(value);
@@ -2961,6 +2986,19 @@ app.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;
 
+  if (target.dataset.resendVerify) {
+    state.busy = true;
+    try {
+      const out = await api('/api/email/resend-verify', { method: 'POST', body: {} });
+      toast(out.sent ? 'بعتنا اللينك تاني على إيميلك.' : 'الإيميل مابعتش دلوقتي، جرب بعد شوية.');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نبعت اللينك دلوقتي.');
+    } finally {
+      state.busy = false;
+      render();
+    }
+    return;
+  }
   if (target.dataset.clearChatPhoto) {
     state.chatPhoto = null;
     render();
@@ -3284,7 +3322,7 @@ app.addEventListener('click', async (event) => {
     state.retrying = true;
     render();
     try {
-      await boot();
+      await boot().then(() => verifyToastFromUrl()).catch(() => {});
     } finally {
       state.retrying = false;
       render();
@@ -3891,13 +3929,23 @@ app.addEventListener('submit', async (event) => {
     try {
       if (state.authMode === 'register' && state.emailSignup) {
         const started = await api('/api/signup/start', { method: 'POST', body: { email, name, password, agree } });
+        const me = await api('/api/me');
+        state.me = me.user;
+        state.feePct = me.feePct;
+        if (me.user?.lang) state.lang = me.user.lang;
+        if (me.user?.theme) state.theme = me.user.theme;
+        applyChrome();
+        await loadAll().catch(() => {});
+        await loadAlerts().catch(() => {});
         state.busy = false;
-        state.signupEmail = started.email || email;
-        state.signupStage = 'code';
-        state.codeSent = true;
         state.error = '';
+        state.history = [];
+        state.view = 'home';
+        state.signupStage = 'form';
         render();
-        toast('بعتنا الكود على الإيميل.');
+        toast(started && started.sent
+          ? 'بعتنا لينك التأكيد على إيميلك. افتحه وأكد حسابك.'
+          : 'الحساب اتعمل، بس الإيميل مابعتش دلوقتي. اضغط «ابعت لينك التأكيد تاني» من الرئيسية.');
         return;
       }
       const path = state.authMode === 'login' ? '/api/login' : '/api/register';
