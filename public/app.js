@@ -45,6 +45,16 @@ const state = {
   goldUnit: 'b',
   error: '',
   busy: false,
+  transferForm: false,
+  transferError: '',
+  transferSending: false,
+  referral: null,
+  prices: null,
+  priceServer: null,
+  twofa: null,
+  paySettings: null,
+  login2fa: null,
+  middleId: null,
 };
 
 const STATUS_STEPS = [
@@ -349,6 +359,19 @@ function menuRow(go, icon, title, sub) {
 }
 
 function authView() {
+  if (state.login2fa) {
+    return `<div class="auth">
+      <h3 style="text-align:center;margin:6px 0 10px">كود التحقق بخطوتين</h3>
+      <p class="muted" style="text-align:center">افتح تطبيق المصادقة على موبايلك واكتب الكود المكوّن من 6 أرقام.</p>
+      <form id="twofaForm">
+        <div class="field"><label for="twofaCode">الكود</label>
+          <input id="twofaCode" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" placeholder="000000" required /></div>
+        ${state.login2fa.error ? `<p class="error">${esc(state.login2fa.error)}</p>` : ''}
+        <div class="actions"><button class="btn primary" type="submit">دخول</button></div>
+      </form>
+      <div class="actions"><button class="btn ghost" type="button" data-cancel-2fa="1">رجوع</button></div>
+    </div>`;
+  }
   const isLogin = state.authMode === 'login';
   const google = state.googleClientId;
   return `<div class="auth">
@@ -413,7 +436,6 @@ function authView() {
         <label for="email">الإيميل</label>
         <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="name@gmail.com" dir="ltr" required />
         <p class="info-note">هيبعتلك كود تفعيل على الإيميل ده، والحساب مش هيتفتح غير لما تكتب الكود.</p>
-        <p class="info-note">مؤقتًا الكود بيوصل لإيميل صاحب الموقع بس لحد ما نربط دومين. للتسجيل حالًا استخدم جوجل تحت.</p>
       </div>
       <div class="field">
         <label for="name">اسمك في اللعبة (اختياري)</label>
@@ -1134,6 +1156,8 @@ function menuView() {
       ${canDo('support') ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
       ${canDo('accounts') ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${canDo('settings') ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
+      ${menuRow('prices', 'doc', 'أسعار السيرفرات', 'أرخص سعر وتاريخ الأسعار لكل سيرفر')}
+      ${canDo('settings') ? menuRow('adminpayments', 'gear', 'أرقام استلام الفلوس', 'فودافون كاش وبينانس اللي المشتري بيحوّل عليهم') : ''}
       ${menuRow('faq', 'help', 'الأسئلة الشائعة', 'أهم 10 أسئلة عن الصفقة')}
       ${canDo('settings') ? menuRow('stats', 'doc', 'أرقام السوق', 'تداول وعمولات وإعلانات') : ''}
       ${menuRow('about', 'star', 'عن التطبيق', 'الإصدار والعمولة والتواصل')}
@@ -1178,6 +1202,12 @@ function accountView() {
       ${myPerm() ? `<div class="fact-line"><span>صلاحيتك</span><b>${esc(PERM_LABELS[myPerm()])}</b></div>` : ''}
       ${menuRow('settings', 'gear', 'الإعدادات وكلمة المرور', 'غيّر الباسورد والعمولة')}
     </div>
+    <section class="info-card">
+      <h3 class="info-title">لينك الدعوة</h3>
+      <p class="info-note">ابعت اللينك ده لأي حد محتاج يشتري أو يبيع. ${state.referral?.count ? `اتسجل عن طريقه ${state.referral.count} حساب.` : 'لسه محدش سجل عن طريقه.'}</p>
+      <div class="fact-line"><span>اللينك</span><b dir="ltr" style="word-break:break-all">${esc(state.referral?.link || 'جاري التحميل…')}</b></div>
+      <div class="actions"><button class="btn small" data-ref-copy="1">انسخ لينك الدعوة</button></div>
+    </section>
     <div class="actions"><button class="btn" data-logout="1">تسجيل الخروج</button></div>`;
 }
 
@@ -1282,6 +1312,24 @@ function settingsView() {
       <div class="seg" id="langSeg">
         ${LANGS.map((item) => `<button class="${(state.lang || 'ar') === item.key ? 'on' : ''}" data-lang-set="${item.key}">${item.label}</button>`).join('')}
       </div>
+    </section>
+    <section class="info-card">
+      <h3 class="info-title">التحقق بخطوتين (2FA)</h3>
+      ${state.twofa?.secret
+        ? `<p class="info-note">ضيف المفتاح ده في تطبيق مصادقة (Google Authenticator أو أي تطبيق TOTP)، وبعدها اكتب الكود اللي هيظهر عشان تفعّله.</p>
+           <div class="fact-line"><span>المفتاح</span><b dir="ltr" style="word-break:break-all">${esc(state.twofa.secret)}</b></div>
+           <div class="actions"><button class="btn small" data-copy-text="${esc(state.twofa.secret)}">انسخ المفتاح</button></div>
+           <div class="field"><label for="twofaCodeSet">الكود من التطبيق</label><input id="twofaCodeSet" inputmode="numeric" maxlength="6" dir="ltr" placeholder="000000" /></div>
+           ${state.twofa.error ? `<p class="error">${esc(state.twofa.error)}</p>` : ''}
+           <div class="actions"><button class="btn primary" data-2fa-enable="1">فعّل التحقق</button><button class="btn ghost" data-2fa-cancel="1">إلغاء</button></div>`
+        : `<p class="info-note">${state.me?.totpOn ? 'التحقق بخطوتين شغال على حسابك: بعد الباسورد هيطلب منك كود من تطبيق المصادقة.' : 'التحقق بخطوتين بيحمي حسابك لو حد عرف الباسورد. محتاج تطبيق مصادقة على موبايلك.'}</p>
+           ${state.twofa?.offForm
+             ? `<div class="field"><label for="twofaPass">الباسورد عشان تأكد الإقفال</label><input id="twofaPass" type="password" autocomplete="current-password" /></div>
+                ${state.twofa.error ? `<p class="error">${esc(state.twofa.error)}</p>` : ''}
+                <div class="actions"><button class="btn ghost" data-2fa-disable="1">اقفل التحقق</button></div>`
+             : `<div class="actions">${state.me?.totpOn
+                 ? '<button class="btn ghost" data-2fa-off-form="1">اقفل التحقق بخطوتين</button>'
+                 : '<button class="btn primary" data-2fa-start="1">شغّل التحقق بخطوتين</button>'}</div>`}`}
     </section>
     ${notifySettingsSection()}
     <section class="info-card">
@@ -1968,11 +2016,73 @@ function orderView() {
     ${order.status !== 'done' && order.status !== 'canceled'
       ? `<div class="actions"><button class="btn ghost" data-status="canceled">إلغاء الأوردر</button></div>` : ''}
     ${order.status === 'disputed' ? `<div class="note danger-note">الأوردر ده عليه نزاع مفتوح، والخطوات واقفة لحد ما المسؤول يحله. ${state.orderDispute ? `السبب: ${esc(state.orderDispute.reason)}` : ''}</div>` : ''}
+    ${payBlock(order)}
     ${disputeBlock(order)}
     ${order.status === 'done' ? `<div class="actions"><a class="btn" href="/r/${encodeURIComponent(order.code)}" target="_blank" rel="noopener">إيصال الأوردر</a><button class="btn ghost" data-share-receipt="${esc(order.code)}">شارك الإيصال</button></div>` : ''}
     ${ratingBlock(order, mine)}
     ${chatBlock()}
     <div class="actions"><button class="btn" data-go="orders">كل الأوردرات</button></div>`;
+}
+
+function payBlock(order) {
+  const me = state.me;
+  if (!me || !order || !order.payTo) return '';
+  const isBuyer = order.buyer.id === me.id;
+  const isMiddle = order.middle.id === me.id;
+  if (!isBuyer && !isMiddle) return '';
+  if (order.status === 'done' || order.status === 'canceled' || order.status === 'disputed') return '';
+  const tr = order.transfer || null;
+  const method = order.payTo.method === 'binance' ? 'binance' : 'vodafone';
+  const cash = order.payTo.cash || [];
+  const binance = order.payTo.binance || '';
+  const amount = moneyIn(order.price, order.currency);
+  const trBox = tr ? `<div class="fact-line"><span>التحويل المسجل</span><b>${moneyIn(tr.amount, tr.currency)} · <bdi dir="ltr">${esc(tr.reference || '—')}</bdi></b></div>
+      <div class="fact-line"><span>حوّلت على</span><b dir="ltr">${esc(tr.dest || '—')}</b></div>
+      <div class="fact-line"><span>وقت التحويل</span><b dir="ltr">${esc(String(tr.paidAt || '').slice(0, 16).replace('T', ' '))}</b></div>
+      <div class="fact-line"><span>حالة التحويل</span><b>${tr.status === 'confirmed' ? 'اتأكد من الوسيط' : tr.status === 'rejected' ? 'مرفوض — ابعت تاني' : 'مستني تأكيد الوسيط'}</b></div>` : '';
+  const decide = isMiddle && tr && tr.status === 'submitted'
+    ? `<div class="actions">
+        <button class="btn primary" data-confirm-transfer="${tr.id}">الفلوس وصلت</button>
+        <button class="btn ghost" data-reject-transfer="${tr.id}">مش وصلت</button>
+      </div>` : '';
+  if (isMiddle) {
+    return `<section class="info-card">
+      <h3 class="info-title">تحويل المشتري</h3>
+      <p class="info-note">${tr ? 'المشتري سجّل تحويل. راجع المبلغ والمرجع وأكد إن الفلوس وصلت.' : 'لسه المشتري مسجلش تحويل. التحويل المسجل بيظهر هنا تلقائيًا.'}</p>
+      ${trBox}
+      ${decide}
+    </section>`;
+  }
+  if (order.status === 'paid') {
+    return `<section class="info-card">
+      <h3 class="info-title">الدفع</h3>
+      ${trBox || '<p class="info-note">الفلوس اتأكدت عند الوسيط.</p>'}
+    </section>`;
+  }
+  const lines = method === 'binance'
+    ? `<div class="fact-line"><span>بينانس</span><b dir="ltr">${esc(binance)}</b></div>
+       <div class="actions"><button class="btn small" data-copy-text="${esc(binance)}">انسخ معرف بينانس</button></div>`
+    : cash.map((n) => `<div class="fact-line"><span>فودافون كاش</span><b dir="ltr">${esc(n)}</b></div>`).join('')
+      + `<div class="actions">${cash.map((n) => `<button class="btn small" data-copy-text="${esc(n)}">انسخ ${esc(n)}</button>`).join('')}</div>`;
+  const form = state.transferForm ? `<div class="field"><label for="trAmount">المبلغ اللي حوّلته</label>
+      <input id="trAmount" inputmode="decimal" value="${esc(String(order.price))}" /></div>
+    <div class="field"><label for="trRef">رقم العملية أو آخر 4 أرقام</label><input id="trRef" dir="ltr" placeholder="1234" maxlength="40" /></div>
+    <div class="field"><label for="trDest">حوّلت على</label>
+      <select id="trDest">${(method === 'binance' ? [binance] : cash).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select></div>
+    <div class="field"><label for="trNote">ملاحظة (اختياري)</label><input id="trNote" maxlength="120" /></div>
+    ${state.transferError ? `<p class="error">${esc(state.transferError)}</p>` : ''}
+    <div class="actions">
+      <button class="btn primary" data-send-transfer="1" ${state.transferSending ? 'disabled' : ''}>سجّل التحويل</button>
+      <button class="btn ghost" data-cancel-transfer="1">إلغاء</button>
+    </div>`
+    : `<div class="actions"><button class="btn primary" data-open-transfer="1">حوّلت الفلوس — سجّل التحويل</button></div>`;
+  return `<section class="info-card">
+    <h3 class="info-title">حوّل ${amount} على</h3>
+    <p class="info-note">حوّل قيمة الأوردر بالظبط على أي رقم من اللي تحت، وبعدها سجّل التحويل عشان الوسيط يأكده.</p>
+    ${lines}
+    ${trBox}
+    ${tr && tr.status === 'submitted' ? '' : form}
+  </section>`;
 }
 
 function disputeBlock(order) {
@@ -2531,6 +2641,72 @@ function reviewsView() {
   `;
 }
 
+async function loadPaySettings() {
+  try { state.paySettings = await api('/api/admin/payments'); } catch (error) { state.paySettings = null; }
+}
+
+async function loadReferral() {
+  try { state.referral = await api('/api/referral'); } catch (error) { state.referral = null; }
+}
+
+async function loadPrices() {
+  const server = state.priceServer || '';
+  try {
+    state.prices = await api('/api/prices' + (server ? '?server=' + encodeURIComponent(server) : ''));
+  } catch (error) {
+    state.prices = null;
+  }
+}
+
+function pricesView() {
+  const p = state.prices;
+  const chosen = state.priceServer || '';
+  const servers = (state.servers || []).map((s) => (typeof s === 'string' ? s : (s.name || s.server || ''))).filter(Boolean);
+  const chipsHtml = [`<button class="chip${chosen === '' ? ' is-active' : ''}" data-price-server="">كل السيرفرات</button>`]
+    .concat(servers.map((s) => `<button class="chip${chosen === s ? ' is-active' : ''}" data-price-server="${esc(s)}">${esc(s)}</button>`))
+    .join('');
+  if (!p) {
+    return `${header()}<h2>أسعار السيرفرات</h2><div class="chips">${chipsHtml}</div><p class="muted">جاري التحميل…</p>`;
+  }
+  const best = p.best || {};
+  const bestText = best.egp ? moneyIn(best.egp, 'EGP') : (best.usd ? moneyIn(best.usd, 'USD') : '—');
+  const maxAvg = Math.max(1, ...(p.days || []).map((d) => Number(d.avgEgp || 0)));
+  const bars = (p.days || []).length
+    ? (p.days || []).map((d) => `<div class="fact-line"><span dir="ltr">${esc(String(d.day).slice(5))}</span>
+        <b>${d.avgEgp ? moneyIn(d.avgEgp, 'EGP') : d.avgUsd ? moneyIn(d.avgUsd, 'USD') : '—'} <i style="font-style:normal;color:var(--ink-2);font-size:12px">· ${d.deals} صفقة</i></b></div>`).join('')
+    : '<p class="info-note">لسه مفيش صفقات مكتملة على السيرفر ده. أول ما صفقة تخلص، سعرها هيظهر هنا.</p>';
+  return `${header()}
+    <h2>أسعار السيرفرات</h2>
+    <p class="muted">أرخص سعر معروض دلوقتي، ومتوسط سعر آخر الصفقات المكتملة. الأسعار لكل ${p.item === 'gold' ? '1b' : '1k'}.</p>
+    <div class="chips">${chipsHtml}</div>
+    <section class="info-card">
+      <h3 class="info-title">أرخص سعر معروض</h3>
+      <div class="fact-line"><span>أقل سعر</span><b>${bestText}</b></div>
+      <div class="fact-line"><span>عدد الإعلانات المتاحة</span><b>${Number(best.ads || 0)}</b></div>
+      <div class="actions"><button class="btn" data-go="offers">شوف الإعلانات</button></div>
+    </section>
+    <section class="info-card">
+      <h3 class="info-title">آخر الصفقات</h3>
+      ${bars}
+    </section>`;
+}
+
+function adminPaymentsView() {
+  if (!canDo('settings')) return `${header()}<h2>أرقام استلام الفلوس</h2><p class="muted">الصفحة دي للمسؤول بس.</p>`;
+  const p = state.paySettings;
+  if (!p) return `${header()}<h2>أرقام استلام الفلوس</h2><p class="muted">جاري التحميل…</p>`;
+  return `${header()}
+    <h2>أرقام استلام الفلوس</h2>
+    <p class="muted">الأرقام دي بتظهر للمشتري في صفحة كل أوردر، وبيختار يبعت على أنهي واحد. أي تغيير هنا بيسري على الأوردرات الجديدة.</p>
+    <section class="info-card">
+      <div class="field"><label for="payCash">أرقام فودافون كاش (كل رقم في سطر، أو بينهم فاصلة)</label>
+        <textarea id="payCash" rows="3" dir="ltr">${esc((p.cash || []).join('\n'))}</textarea></div>
+      <div class="field"><label for="payBinance">معرف بينانس</label>
+        <input id="payBinance" dir="ltr" value="${esc(p.binance || '')}" /></div>
+      <div class="actions"><button class="btn primary" data-pay-save="1">احفظ الأرقام</button></div>
+    </section>`;
+}
+
 function offlineView() {
   return `<div class="offline">
     <div class="offline-mark" aria-hidden="true">!</div>
@@ -2597,6 +2773,8 @@ function render() {
     stats: statsView,
     about: aboutView,
     reviews: reviewsView,
+    prices: pricesView,
+    adminpayments: adminPaymentsView,
   };
   const body = (views[state.view] || homeView)();
   const withTabs = TAB_VIEWS.includes(state.view);
@@ -3027,6 +3205,12 @@ async function boot() {
     state.googleClientId = cfg.googleClientId || null;
     state.emailSignup = !!cfg.emailSignup;
     state.usdEgp = Number(cfg.usdEgp) > 0 ? Number(cfg.usdEgp) : 50;
+    state.middleId = cfg.middle ? Number(cfg.middle.id) : null;
+    state.middleName = cfg.middle ? cfg.middle.name : null;
+    try {
+      const ref = new URLSearchParams(location.search).get('ref');
+      if (ref) state.refCode = String(ref).slice(0, 30);
+    } catch (error) {}
   } catch (error) {
     state.googleClientId = null;
     if (error && error.network) {
@@ -3103,7 +3287,7 @@ const VIEW_PATHS = {
   privacy: '/privacy', agreement: '/agreement', support: '/support', suggest: '/suggest', track: '/track',
   stats: '/stats', reviews: '/reviews', adminusers: '/admin/users', adminstats: '/admin/stats',
   admindisputes: '/admin/disputes', adminreports: '/admin/reports', adminservers: '/admin/servers',
-  adminsuggestions: '/admin/suggestions',
+  adminsuggestions: '/admin/suggestions', prices: '/prices', adminpayments: '/admin/payments',
 };
 
 function pathForView(view) {
@@ -3248,6 +3432,10 @@ function go(view) {
     if (state.me?.role === 'middle') loadMarketStats().then(render).catch(() => render());
     else { state.marketStats = null; render(); return; }
   }
+  if (view === 'reviews') loadReviews(state.reviewsUser || state.middleId || 0).then(render).catch(() => render());
+  if (view === 'prices') loadPrices().then(render).catch(() => render());
+  if (view === 'adminpayments') loadPaySettings().then(render).catch(() => render());
+  if (view === 'account') loadReferral().then(render).catch(() => render());
   if (view === 'notices') loadNotices().then(() => { markNoticesRead(); render(); }).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
@@ -4437,6 +4625,27 @@ app.addEventListener('submit', async (event) => {
     render();
     return;
   }
+  if (form.id === 'twofaForm') {
+    const code = form.code.value.replace(/[^\d]/g, '');
+    try {
+      const res = await api('/api/login/2fa', { method: 'POST', body: { challenge: state.login2fa.challenge, code } });
+      state.login2fa = null;
+      const me = await api('/api/me');
+      state.me = me.user;
+      state.feePct = me.feePct;
+      if (me.user?.lang) state.lang = me.user.lang;
+      if (me.user?.theme) state.theme = me.user.theme;
+      applyChrome();
+      await loadAll();
+      await loadAlerts();
+      state.view = 'home';
+      render();
+    } catch (error) {
+      state.login2fa = { ...(state.login2fa || {}), error: error.message || 'الكود غلط.' };
+      render();
+    }
+    return;
+  }
   if (form.id === 'authForm') {
     const name = form.name.value.trim();
     const password = form.password.value;
@@ -4452,7 +4661,7 @@ app.addEventListener('submit', async (event) => {
     render();
     try {
       if (state.authMode === 'register' && state.emailSignup) {
-        const started = await api('/api/signup/start', { method: 'POST', body: { email, name, password, agree } });
+        const started = await api('/api/signup/start', { method: 'POST', body: { email, name, password, agree, ref: state.refCode || undefined } });
         // التسجيل مبيعملش جلسة: بنعرض شاشة التأكيد وبس.
         state.me = null;
         state.busy = false;
@@ -4467,8 +4676,15 @@ app.addEventListener('submit', async (event) => {
         return;
       }
       const path = state.authMode === 'login' ? '/api/login' : '/api/register';
-      const body = state.authMode === 'login' ? { name, password } : { phone, name, password, agree };
-      const { user } = await api(path, { method: 'POST', body });
+      const body = state.authMode === 'login' ? { name, password } : { phone, name, password, agree, ref: state.refCode || undefined };
+      const loginRes = await api(path, { method: 'POST', body });
+      if (loginRes && loginRes.need2fa) {
+        state.busy = false;
+        state.login2fa = { challenge: loginRes.challenge, error: '' };
+        render();
+        return;
+      }
+      const user = loginRes.user;
       const me = await api('/api/me');
       state.me = me.user;
       state.feePct = me.feePct;
@@ -4649,7 +4865,9 @@ const VIEW_LOADERS = {
   adminservers: () => loadAdminServers({ force: true }),
   adminsuggestions: () => loadAdminSuggestions(),
   support: () => loadSupport(),
-  reviews: () => (state.reviewsUser ? loadReviews(state.reviewsUser) : null),
+  reviews: () => loadReviews(state.reviewsUser || state.middleId || 0),
+  prices: () => loadPrices(),
+  adminpayments: () => loadPaySettings(),
 };
 
 async function refreshView() {
@@ -4741,3 +4959,137 @@ async function refreshMessages() {
 }
 
 boot();
+
+
+// ===== أحداث الدفع والتحويل والدعوة والتحقق بخطوتين =====
+async function copyToClipboard(text) {
+  const value = String(text || '');
+  if (!value) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    toast('اتنسخ.');
+  } catch (error) {
+    toast(value);
+  }
+}
+
+async function sendTransferForm() {
+  const order = state.order;
+  if (!order) return;
+  const amountEl = document.getElementById('trAmount');
+  const refEl = document.getElementById('trRef');
+  const destEl = document.getElementById('trDest');
+  const noteEl = document.getElementById('trNote');
+  const amount = amountEl ? Number(String(amountEl.value).replace(/[^\d.]/g, '')) : 0;
+  const reference = refEl ? refEl.value.trim() : '';
+  if (!amount || amount <= 0) { state.transferError = 'اكتب المبلغ اللي حوّلته.'; render(); return; }
+  if (reference.length < 3) { state.transferError = 'اكتب رقم العملية أو آخر 4 أرقام.'; render(); return; }
+  state.transferSending = true;
+  state.transferError = '';
+  try {
+    const res = await api(`/api/orders/${order.id}/transfer`, {
+      method: 'POST',
+      body: { amount, reference, dest: destEl ? destEl.value : '', note: noteEl ? noteEl.value : '' },
+    });
+    state.order = { ...order, transfer: res.transfer };
+    state.transferForm = false;
+    state.transferSending = false;
+    toast('التحويل اتسجل، مستني تأكيد الوسيط.');
+    render();
+  } catch (error) {
+    state.transferSending = false;
+    state.transferError = error.message || 'التحويل مسجلش، جرب تاني.';
+    render();
+  }
+}
+
+document.addEventListener('click', async (event) => {
+  const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-2fa-start],[data-2fa-cancel],[data-2fa-enable],[data-2fa-off-form],[data-2fa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa]');
+  if (!el) return;
+  event.preventDefault();
+  const d = el.dataset;
+  if (d.copyText) { await copyToClipboard(d.copyText); return; }
+  if (d.openTransfer) { state.transferForm = true; state.transferError = ''; render(); return; }
+  if (d.cancelTransfer) { state.transferForm = false; state.transferError = ''; render(); return; }
+  if (d.sendTransfer) { await sendTransferForm(); return; }
+  if (d.confirmTransfer || d.rejectTransfer) {
+    const id = Number(d.confirmTransfer || d.rejectTransfer);
+    const decision = d.confirmTransfer ? 'confirmed' : 'rejected';
+    try {
+      await api(`/api/orders/${state.order.id}/transfer/${id}`, { method: 'POST', body: { decision } });
+      const fresh = await api('/api/orders/' + state.order.id);
+      state.order = fresh.order;
+      toast(decision === 'confirmed' ? 'الفلوس اتأكدت.' : 'التحويل اترفض، والمشتري هيتنبّه.');
+      render();
+    } catch (error) {
+      toast(error.message || 'مش قادرين نسجل القرار.');
+    }
+    return;
+  }
+  if (d.cancel2fa) { state.login2fa = null; render(); return; }
+  if (d.twofaStart) {
+    try {
+      const res = await api('/api/2fa/setup', { method: 'POST' });
+      state.twofa = { secret: res.secret, uri: res.uri };
+      render();
+    } catch (error) { toast(error.message || 'مش قادرين نبدأ الإعداد.'); }
+    return;
+  }
+  if (d.twofaCancel) { state.twofa = null; render(); return; }
+  if (d.twofaEnable) {
+    const codeEl = document.getElementById('twofaCodeSet');
+    const code = codeEl ? codeEl.value : '';
+    try {
+      await api('/api/2fa/enable', { method: 'POST', body: { code } });
+      state.twofa = null;
+      if (state.me) state.me.totpOn = true;
+      toast('التحقق بخطوتين اتفعّل.');
+      render();
+    } catch (error) {
+      state.twofa = { ...(state.twofa || {}), error: error.message || 'الكود غلط.' };
+      render();
+    }
+    return;
+  }
+  if (d.twofaOffForm) { state.twofa = { offForm: true }; render(); return; }
+  if (d.twofaDisable) {
+    const passEl = document.getElementById('twofaPass');
+    try {
+      await api('/api/2fa/disable', { method: 'POST', body: { password: passEl ? passEl.value : '' } });
+      state.twofa = null;
+      if (state.me) state.me.totpOn = false;
+      toast('التحقق بخطوتين اتقفل.');
+      render();
+    } catch (error) {
+      state.twofa = { offForm: true, error: error.message || 'مش قادرين نقفله.' };
+      render();
+    }
+    return;
+  }
+  if (d.paySave) {
+    const cashEl = document.getElementById('payCash');
+    const binanceEl = document.getElementById('payBinance');
+    try {
+      state.paySettings = await api('/api/admin/payments', {
+        method: 'POST',
+        body: { cash: cashEl ? cashEl.value : '', binance: binanceEl ? binanceEl.value : '' },
+      });
+      toast('الأرقام اتحفظت، وهتظهر في الأوردرات الجديدة.');
+      render();
+    } catch (error) {
+      toast(error.message || 'مش قادرين نحفظ الأرقام.');
+    }
+    return;
+  }
+  if (d.refCopy) {
+    await copyToClipboard(state.referral && state.referral.link);
+    return;
+  }
+  if (d.priceServer !== undefined && el.hasAttribute('data-price-server')) {
+    state.priceServer = d.priceServer || '';
+    state.prices = null;
+    render();
+    await loadPrices();
+    render();
+  }
+});
