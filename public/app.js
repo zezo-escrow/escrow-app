@@ -1330,6 +1330,7 @@ function settingsView() {
            ${state.twofa.error ? `<p class="error">${esc(state.twofa.error)}</p>` : ''}
            <div class="actions"><button class="btn primary" data-twofa-enable="1">فعّل التحقق</button><button class="btn ghost" data-twofa-cancel="1">إلغاء</button></div>`
         : `<p class="info-note">${state.me?.totpOn ? 'التحقق بخطوتين شغال على حسابك: بعد الباسورد هيطلب منك كود من تطبيق المصادقة.' : 'التحقق بخطوتين بيحمي حسابك لو حد عرف الباسورد. محتاج تطبيق مصادقة على موبايلك.'}</p>
+           <div class="fact-line"><span>الحالة</span><b>${state.me?.totpOn ? 'مفعّل' : 'مقفول'}</b></div>
            ${state.twofa?.offForm
              ? `<div class="field"><label for="twofaPass">الباسورد عشان تأكد الإقفال</label><input id="twofaPass" type="password" autocomplete="current-password" /></div>
                 ${state.twofa.error ? `<p class="error">${esc(state.twofa.error)}</p>` : ''}
@@ -2660,6 +2661,15 @@ async function loadPaySettings() {
   try { state.paySettings = await api('/api/admin/payments'); } catch (error) { state.paySettings = null; }
 }
 
+async function refreshProfile() {
+  if (!state.me) return;
+  try {
+    const me = await api('/api/me');
+    if (me && me.user) state.me = me.user;
+    if (me && me.feePct) state.feePct = me.feePct;
+  } catch (error) {}
+}
+
 async function loadReferral() {
   try { state.referral = await api('/api/referral'); } catch (error) { state.referral = null; }
 }
@@ -3451,6 +3461,7 @@ function go(view) {
   if (view === 'prices') loadPrices().then(render).catch(() => render());
   if (view === 'adminpayments') loadPaySettings().then(render).catch(() => render());
   if (view === 'account') loadReferral().then(render).catch(() => render());
+  if (view === 'settings') refreshProfile().then(render).catch(() => {});
   if (view === 'notices') loadNotices().then(() => { markNoticesRead(); render(); }).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
@@ -5017,6 +5028,10 @@ async function sendTransferForm() {
     render();
   }
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.me) refreshProfile().then(render).catch(() => {});
+});
 
 document.addEventListener('click', async (event) => {
   const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-twofa-start],[data-twofa-cancel],[data-twofa-enable],[data-twofa-off-form],[data-twofa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa],[data-make-middle]');
