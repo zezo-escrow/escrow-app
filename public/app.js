@@ -338,6 +338,14 @@ function authView() {
       <button class="${isLogin ? 'on' : ''}" data-auth="login">تسجيل دخول</button>
       <button class="${isLogin ? '' : 'on'}" data-auth="register">حساب جديد</button>
     </div>
+    ${!isLogin && state.signupStage === 'verify' ? `<div class="code-box">
+      <h3 style="text-align:center;margin:6px 0 10px">اتأكد من إيميلك</h3>
+      <p class="muted" style="text-align:center">بعتنا لينك تأكيد على <bdi>${esc(state.signupEmail || '')}</bdi>. افتح الإيميل واضغط على اللينك، وبعد كده سجل دخول عادي.</p>
+      <p class="info-note" style="text-align:center">مش هتقدر تنشر إعلان أو تطلب أوردر قبل ما تأكد الإيميل.</p>
+      <div class="actions"><button class="btn primary" type="button" data-resend-verify-public="1" ${state.busy ? 'disabled' : ''}>ابعت اللينك تاني</button></div>
+      <div class="actions"><button class="btn ghost" type="button" data-auth="login">عندي حساب — سجل دخول</button></div>
+      ${state.verifySent ? '<p class="info-note" style="text-align:center">بعتنا لينك جديد على نفس الإيميل.</p>' : ''}
+    </div>` : ''}
     ${!isLogin && !google && state.emailSignup && state.signupStage === 'code' ? `<div class="code-box">
       <p class="muted" style="text-align:center">بعتنا كود 6 أرقام على <bdi>${esc(state.signupEmail || '')}</bdi>. اكتبه هنا.</p>
       <form id="codeForm">
@@ -359,7 +367,7 @@ function authView() {
     </label>
     <p class="info-note g-note" id="gNote">سجل بحساب جوجل، أو بالإيميل والكود تحت.</p>
     <a class="gbtn-own ${state.agreeTicked ? '' : 'locked'}" href="/auth/google/start"><span class="gicon" aria-hidden="true">G</span>المتابعة بحساب جوجل</a>` : ''}
-    ${(!isLogin && !state.emailSignup && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') ? '' : `<form id="authForm">
+    ${(!isLogin && !state.emailSignup && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') || state.signupStage === 'verify' ? '' : `<form id="authForm">
       ${isLogin
         ? `<div class="field">
         <label for="name">الإيميل أو الرقم أو الاسم</label>
@@ -2491,6 +2499,14 @@ function render() {
     applyI18nDom(app);
     return;
   }
+  // حساب داخل بجلسة قديمة وإيميله مش متأكد: مفيش وصول غير شاشة التأكيد.
+  if (state.me && state.me.email && state.me.emailVerified === false) {
+    state.signupStage = 'verify';
+    state.signupEmail = state.me.email;
+    app.innerHTML = authView();
+    applyI18nDom(app);
+    return;
+  }
   const views = {
     home: homeView,
     how: howView,
@@ -3693,6 +3709,20 @@ app.addEventListener('click', async (event) => {
     }
     return;
   }
+  if (target.dataset.resendVerifyPublic) {
+    state.busy = true;
+    state.verifySent = false;
+    render();
+    try {
+      await api('/api/email/resend-verify-public', { method: 'POST', body: { email: state.signupEmail || '' } });
+      state.verifySent = true;
+    } catch (error) {
+      toast(error.message || 'مش قادرين نبعت اللينك دلوقتي.');
+    }
+    state.busy = false;
+    render();
+    return;
+  }
   if (target.dataset.noticesAll) {
     try {
       const res = await api('/api/notices');
@@ -4294,23 +4324,17 @@ app.addEventListener('submit', async (event) => {
     try {
       if (state.authMode === 'register' && state.emailSignup) {
         const started = await api('/api/signup/start', { method: 'POST', body: { email, name, password, agree } });
-        const me = await api('/api/me');
-        state.me = me.user;
-        state.feePct = me.feePct;
-        if (me.user?.lang) state.lang = me.user.lang;
-        if (me.user?.theme) state.theme = me.user.theme;
-        applyChrome();
-        await loadAll().catch(() => {});
-        await loadAlerts().catch(() => {});
+        // التسجيل مبيعملش جلسة: بنعرض شاشة التأكيد وبس.
+        state.me = null;
         state.busy = false;
         state.error = '';
-        state.history = [];
-        state.view = 'home';
-        state.signupStage = 'form';
+        state.signupEmail = started?.email || email;
+        state.signupStage = 'verify';
+        state.view = 'auth';
         render();
-        toast(started && started.sent
-          ? 'بعتنا لينك التأكيد على إيميلك. افتحه وأكد حسابك.'
-          : 'الحساب اتعمل، بس الإيميل مابعتش دلوقتي. اضغط «ابعت لينك التأكيد تاني» من الرئيسية.');
+        if (started && started.sent === false) {
+          toast('الحساب اتعمل، بس الإيميل مابعتش دلوقتي. اضغط «ابعت اللينك تاني».');
+        }
         return;
       }
       const path = state.authMode === 'login' ? '/api/login' : '/api/register';
