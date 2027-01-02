@@ -304,6 +304,17 @@ async function initDb() {
     auth TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS crash_logs (
+    id SERIAL PRIMARY KEY,
+    kind TEXT,
+    exc_class TEXT,
+    message TEXT,
+    stack TEXT,
+    app_version TEXT,
+    device TEXT,
+    ip TEXT,
+    created_at TEXT NOT NULL
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS fcm_tokens (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -436,6 +447,8 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
+
+const crashRate = new Map();
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
@@ -2529,6 +2542,24 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   }
 
   // تسجيل توكن فايربيز بتاع التطبيق (الأندرويد) للحساب.
+  // بلاغ انهيار من التطبيق: من غير تسجيل دخول (التطبيق بيموت قبل ما يقدر يسجل)،
+  // ومحدود المعدل عشان محدش يغرقنا.
+  if (pathname === '/api/app/crash' && method === 'POST') {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60);
+    const nowMs = Date.now();
+    const bucket = crashRate.get(ip) || { count: 0, start: nowMs };
+    if (nowMs - bucket.start > 60000) { bucket.count = 0; bucket.start = nowMs; }
+    bucket.count += 1;
+    crashRate.set(ip, bucket);
+    if (bucket.count > 30) return json(res, 429, { error: 'too many' });
+    let body = {};
+    try { body = await readBody(req); } catch (error) { return json(res, 400, { error: 'bad json' }); }
+    const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
+    await prep('INSERT INTO crash_logs(kind, exc_class, message, stack, app_version, device, ip, created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(clip(body.kind, 30), clip(body.excClass, 200), clip(body.message, 2000), clip(body.stack, 8000), clip(body.version, 40), clip(body.device, 200), ip, now());
+    return json(res, 200, { ok: true });
+  }
+
   if (pathname === '/api/push/fcm-token' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const body = await readBody(req);
