@@ -3077,6 +3077,14 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/uploads/') && serveUpload(res, url.pathname)) return;
     if (await servePublicPage(req, res, url.pathname)) return;
     if (serveStatic(req, res, url.pathname)) return;
+    // أي مسار تاني من غير امتداد ملف = صفحة جوه التطبيق (SPA)، بنخدم index.html
+    // عشان الريفريش على /myorders أو /order/12 يفضل في نفس الصفحة.
+    if (!path.extname(url.pathname) && url.pathname !== '/') {
+      const index = path.join(publicDir, 'index.html');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      fs.createReadStream(index).pipe(res);
+      return;
+    }
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('Not found');
   } catch (error) {
