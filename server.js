@@ -1478,10 +1478,14 @@ async function handleApi(req, res, pathname) {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const body = await readBody(req);
     const row = await prep('SELECT totp_secret, totp_pending FROM users WHERE id = ?').get(user.id);
-    const candidate = row && (row.totp_pending || row.totp_secret);
-    if (!candidate) return json(res, 400, { error: 'ابدأ إعداد الـ2FA الأول.' });
-    if (!totpVerify(candidate, body.code)) {
-      await logTotp(user.id, `enable: code rejected (${row.totp_pending ? 'pending' : 'saved'} secret)`);
+    const candidates = [row && row.totp_secret, row && row.totp_pending].filter(Boolean);
+    if (!candidates.length) return json(res, 400, { error: 'ابدأ إعداد الـ2FA الأول.' });
+    // الكود بيتقبل من المفتاح الشغال أو من مفتاح جديد معلّق. كده ضغطة إعداد زيادة
+    // مش بتقفل التحقق ولا بتخلي الكود اللي في تطبيق المصادقة يترفض.
+    let candidate = null;
+    for (const c of candidates) { if (totpVerify(c, body.code)) { candidate = c; break; } }
+    if (!candidate) {
+      await logTotp(user.id, 'enable: code rejected');
       return json(res, 400, { error: 'الكود غلط. اتأكد من الساعة في موبايلك وجرب تاني.' });
     }
     await prep('UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_on = 1 WHERE id = ?').run(candidate, user.id);
@@ -1554,7 +1558,7 @@ async function handleApi(req, res, pathname) {
       : [];
     // للمسؤول بس: القيم المتخزنة فعلًا في الصف، عشان الحالة تتحسم من الداتا مش من التخمين.
     let totpDebug = null;
-    if (user && user.role === 'admin') {
+    if (user && (user.role === 'admin' || user.role === 'middle')) {
       const row = await prep('SELECT totp_on, totp_secret, totp_pending FROM users WHERE id = ?').get(user.id);
       const dev = await prep('SELECT COUNT(*) AS n FROM trusted_devices WHERE user_id = ?').get(user.id);
       const events = await prep('SELECT ts, event FROM totp_events WHERE user_id = ? ORDER BY id DESC LIMIT 6').all(user.id).catch(() => []);
