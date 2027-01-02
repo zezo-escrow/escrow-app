@@ -3059,6 +3059,11 @@ async function loadAlerts() {
       }
     }
     state.alerts = next;
+    // حالة التحقق بخطوتين بتيجي مع نفس النداء الدوري، فأي صفحة قديمة بتصحّح نفسها لوحدها.
+    if (typeof res.totpOn === 'boolean' && state.me && !!state.me.totpOn !== res.totpOn) {
+      state.me = { ...state.me, totpOn: res.totpOn };
+      if (state.view === 'settings') render();
+    }
   } catch {
     state.alerts = { pending: 0, orders: [], requests: 0 };
   }
