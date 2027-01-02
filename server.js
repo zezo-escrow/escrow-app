@@ -296,6 +296,14 @@ async function initDb() {
   await pool.query('CREATE INDEX IF NOT EXISTS device_tokens_user_idx ON device_tokens (user_id)');
   await pool.query('ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verify_token TEXT');
+  await pool.query(`CREATE TABLE IF NOT EXISTS push_subs (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS password_changes (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -549,9 +557,89 @@ function qtyText(item, amount) {
   return `${(Math.round((n / 1000) * 10) / 10).toLocaleString('en-US', { maximumFractionDigits: 1 })}b جولد`;
 }
 
+// ===== إشعارات فورية (Web Push / VAPID) =====
+let webpush = null;
+try {
+  webpush = require('web-push');
+} catch (error) {
+  console.error('web-push مش متثبت، الإشعارات الفورية هتشتغل بالفحص الدوري بس.');
+}
+
+let vapidCache = null;
+async function vapidKeys() {
+  if (vapidCache) return vapidCache;
+  let pub = await getSetting('vapid_public', '');
+  let priv = await getSetting('vapid_private', '');
+  if (!pub || !priv) {
+    if (!webpush) return null;
+    const keys = webpush.generateVAPIDKeys();
+    pub = keys.publicKey;
+    priv = keys.privateKey;
+    await setSetting('vapid_public', pub);
+    await setSetting('vapid_private', priv);
+  }
+  vapidCache = { publicKey: pub, privateKey: priv, subject: 'mailto:no-reply@sromarket.online' };
+  return vapidCache;
+}
+
+async function initPush() {
+  if (!webpush) return;
+  const keys = await vapidKeys();
+  if (!keys) return;
+  try {
+    webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
+  } catch (error) {
+    console.error('VAPID setup failed', String(error && error.message));
+  }
+}
+
+/** بيبعت إشعار فوري لكل أجهزة الحساب، وبيشيل التوكن اللي بقى ميت. */
+async function sendPush(userId, title, body, url) {
+  if (!webpush || !userId) return { sent: 0 };
+  try {
+    const keys = await vapidKeys();
+    if (!keys) return { sent: 0 };
+    const subs = await prep('SELECT id, endpoint, p256dh, auth FROM push_subs WHERE user_id = ?').all(userId);
+    let sent = 0;
+    for (const sub of subs) {
+      const payload = JSON.stringify({ title, body, url: url || '/', tag: `sro-${userId}` });
+      try {
+        await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 3600, urgency: 'high' });
+        sent += 1;
+      } catch (error) {
+        const code = Number(error && error.statusCode);
+        if (code === 404 || code === 410) {
+          await prep('DELETE FROM push_subs WHERE id = ?').run(sub.id);
+        } else {
+          console.error('push failed', code, String(error && error.body || error && error.message).slice(0, 120));
+        }
+      }
+    }
+    return { sent };
+  } catch (error) {
+    console.error('push error', String(error && error.message));
+    return { sent: 0 };
+  }
+}
+
+const NOTICE_TITLES = {
+  order_request: 'طلب أوردر جديد على إعلانك',
+  order_request_sent: 'طلبك اتبعت',
+  order_rejected: 'طلبك اترفض',
+  admin_order_request: 'طلب أوردر جديد في السوق',
+  middle: 'أوردر مستني وساطتك',
+  order_open: 'أوردر جديد اتفتح',
+  order_status: 'تحديث على أوردر',
+  warn: 'رسالة من المسؤول',
+  info: 'تحديث على حسابك',
+};
+
 async function addNotice(userId, kind, body, ref) {
   if (!userId) return;
   await prep('INSERT INTO notices(user_id, kind, body, created_at, ref) VALUES(?,?,?,?,?)').run(userId, kind, body, now(), ref || null);
+  // الإشعار الفوري بيتبعت في نفس اللحظة، والفشل فيه مبيوقفش العملية نفسها.
+  const title = NOTICE_TITLES[kind] || 'تحديث على حسابك';
+  void sendPush(userId, title, String(body || ''), '/notices');
 }
 
 async function notifyMiddles(kind, body, exceptId, ref) {
@@ -1603,17 +1691,6 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const lastNoticeId = Number(unread.last_id || 0);
     const latest = await prep('SELECT id, kind, body FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(user.id);
     // نفس نص الإشعار اللي جوه التطبيق، جاهز للإشعار اللي على الموبايل.
-    const NOTICE_TITLES = {
-      order_request: 'طلب أوردر جديد على إعلانك',
-      order_request_sent: 'طلبك اتبعت',
-      order_rejected: 'طلبك اترفض',
-      admin_order_request: 'طلب أوردر جديد في السوق',
-      middle: 'أوردر مستني وساطتك',
-      order_open: 'أوردر جديد اتفتح',
-      order_status: 'تحديث على أوردر',
-      warn: 'رسالة من المسؤول',
-      info: 'تحديث على حسابك',
-    };
     const notifyTitle = lastNotice ? (NOTICE_TITLES[lastNoticeKind] || 'تحديث على حسابك') : 'تحديث على حسابك';
     const notifyBody = (lastNotice && String(lastNotice).trim()) ? String(lastNotice) : (latest && latest.body ? String(latest.body) : 'افتح التطبيق تشوف الجديد.');
     const payload = { requests: incoming, notices: noticeCount, lastNotice, lastNoticeKind, lastNoticeId, notifyTitle, notifyBody, latestNotice: latest ? { id: latest.id, kind: latest.kind, body: latest.body } : null };
@@ -2314,6 +2391,49 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
         middle: row.middle_name,
       },
     });
+  }
+
+  // مفتاح الإشعارات الفورية (بيستخدمه المتصفح عشان يسجل جهازه).
+  if (pathname === '/api/push/key' && method === 'GET') {
+    const keys = await vapidKeys();
+    if (!keys) return json(res, 503, { error: 'الإشعارات الفورية مش متفعّلة على السيرفر.' });
+    return json(res, 200, { publicKey: keys.publicKey });
+  }
+
+  if (pathname === '/api/push/subscribe' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const sub = body && body.subscription ? body.subscription : body;
+    const endpoint = String(sub && sub.endpoint || '').slice(0, 500);
+    const p256dh = String(sub && sub.keys && sub.keys.p256dh || '').slice(0, 200);
+    const auth = String(sub && sub.keys && sub.keys.auth || '').slice(0, 100);
+    if (!endpoint || !p256dh || !auth) return json(res, 400, { error: 'بيانات الجهاز ناقصة.' });
+    await prep('INSERT INTO push_subs(user_id, endpoint, p256dh, auth, created_at) VALUES(?,?,?,?,?) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth')
+      .run(user.id, endpoint, p256dh, auth, now());
+    return json(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/push/unsubscribe' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const endpoint = String(body && body.endpoint || '');
+    if (endpoint) await prep('DELETE FROM push_subs WHERE endpoint = ?').run(endpoint);
+    return json(res, 200, { ok: true });
+  }
+
+  // فحص طويل: بيرجع على طول أول ما يبقى فيه إشعار جديد (بيستخدمه التطبيق كبديل فوري للـ push).
+  if (pathname === '/api/alerts/wait' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const since = Number(new URL(req.url, 'http://x').searchParams.get('since') || 0);
+    const deadline = Date.now() + 25000;
+    let latest = 0;
+    while (Date.now() < deadline) {
+      const row = await one('SELECT COALESCE(MAX(id),0) AS id FROM notices WHERE user_id = ?', [user.id]);
+      latest = Number(row && row.id || 0);
+      if (latest > since) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    return json(res, 200, { latest, changed: latest > since });
   }
 
   if (pathname === '/api/notices' && method === 'GET') {
@@ -3118,6 +3238,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 initDb()
+  .then(() => initPush().catch((error) => console.error('push init failed', String(error && error.message))))
   .then(() => {
     server.listen(PORT, () => {
       console.log(`escrow app on http://localhost:${PORT}`);
