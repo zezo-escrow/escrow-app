@@ -52,6 +52,7 @@ const state = {
   prices: null,
   priceServer: null,
   twofa: null,
+  twofaRec: null,
   paySettings: null,
   login2fa: null,
   middleId: null,
@@ -367,6 +368,7 @@ function authView() {
     return `<div class="auth">
       <h3 style="text-align:center;margin:6px 0 10px">كود التحقق بخطوتين</h3>
       <p class="muted" style="text-align:center">افتح تطبيق المصادقة على موبايلك واكتب الكود المكوّن من 6 أرقام.</p>
+      <p class="info-note" style="text-align:center">لو التطبيق ضاع منك، اكتب واحد من أكواد الاسترجاع اللي حفظتها بدل الكود.</p>
       <form id="twofaForm">
         <div class="field"><label for="twofaCode">الكود</label>
           <input id="twofaCode" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" placeholder="000000" required /></div>
@@ -1338,6 +1340,7 @@ function settingsView() {
              : `<div class="actions">${state.me?.totpOn
                  ? '<button class="btn ghost" data-twofa-off-form="1">اقفل التحقق بخطوتين</button>'
                  : '<button class="btn primary" data-twofa-start="1">شغّل التحقق بخطوتين</button>'}</div>`}`}
+      ${state.me?.totpOn ? recoveryBlock() : ''}
     </section>
     ${notifySettingsSection()}
     <section class="info-card">
@@ -2683,6 +2686,40 @@ async function loadPrices() {
   }
 }
 
+function recoveryBlock() {
+  const rec = state.twofaRec || {};
+  if (rec.codes && rec.codes.length) {
+    return `<div class="note">
+        <p class="info-note">الأكواد دي بتظهر مرة واحدة بس. احفظها في مكان آمن: كل كود يشتغل مرة واحدة لو تطبيق المصادقة ضاع.</p>
+        <div class="fact-line" dir="ltr" style="white-space:pre-line;font-family:monospace">${esc(rec.codes.join('\n'))}</div>
+        <div class="actions">
+          <button class="btn primary" data-twofa-rec-copy="1">انسخ الأكواد</button>
+          <button class="btn ghost" data-twofa-rec-close="1">حفظتها</button>
+        </div>
+      </div>`;
+  }
+  if (rec.form) {
+    return `<div class="field"><label for="twofaRecPass">الباسورد عشان نعمل أكواد جديدة</label>
+        <input id="twofaRecPass" type="password" autocomplete="current-password" /></div>
+      ${rec.error ? `<p class="error">${esc(rec.error)}</p>` : ''}
+      <p class="info-note">الأكواد القديمة هتتلغي كلها.</p>
+      <div class="actions"><button class="btn primary" data-twofa-rec-save="1">اعمل الأكواد</button><button class="btn ghost" data-twofa-rec-close="1">إلغاء</button></div>`;
+  }
+  const left = rec.remaining == null ? null : Number(rec.remaining);
+  return `<div class="fact-line"><span>أكواد الاسترجاع</span><b>${left == null ? '—' : (left > 0 ? `${left} متبقي` : 'مفيش')}</b></div>
+    <p class="info-note">لو ضاع منك تطبيق المصادقة، كود استرجاع واحد بيدخلك الحساب. كل كود بيشتغل مرة واحدة.</p>
+    <div class="actions"><button class="btn ghost" data-twofa-rec-form="1">${left > 0 ? 'اعمل أكواد جديدة' : 'اعمل أكواد استرجاع'}</button></div>`;
+}
+
+async function loadRecovery() {
+  try {
+    const res = await api('/api/2fa/recovery');
+    state.twofaRec = { remaining: Number(res.remaining || 0) };
+  } catch (error) {
+    state.twofaRec = { remaining: null };
+  }
+}
+
 function pricesView() {
   const p = state.prices;
   const chosen = state.priceServer || '';
@@ -3461,7 +3498,7 @@ function go(view) {
   if (view === 'prices') loadPrices().then(render).catch(() => render());
   if (view === 'adminpayments') loadPaySettings().then(render).catch(() => render());
   if (view === 'account') loadReferral().then(render).catch(() => render());
-  if (view === 'settings') refreshProfile().then(render).catch(() => {});
+  if (view === 'settings') refreshProfile().then(() => loadRecovery()).then(render).catch(() => {});
   if (view === 'notices') loadNotices().then(() => { markNoticesRead(); render(); }).catch(() => render());
   if (view === 'order') loadOrderRatings().then(render).catch(() => render());
   if (view === 'support') {
@@ -5034,7 +5071,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 document.addEventListener('click', async (event) => {
-  const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-twofa-start],[data-twofa-cancel],[data-twofa-enable],[data-twofa-off-form],[data-twofa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa],[data-make-middle]');
+  const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-twofa-start],[data-twofa-cancel],[data-twofa-enable],[data-twofa-off-form],[data-twofa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa],[data-make-middle],[data-twofa-rec-form],[data-twofa-rec-save],[data-twofa-rec-copy],[data-twofa-rec-close]');
   if (!el) return;
   event.preventDefault();
   const d = el.dataset;
@@ -5053,6 +5090,25 @@ document.addEventListener('click', async (event) => {
       render();
     } catch (error) {
       toast(error.message || 'مش قادرين نسجل القرار.');
+    }
+    return;
+  }
+  if (d.twofaRecForm) { state.twofaRec = { ...(state.twofaRec || {}), form: true, error: '' }; render(); return; }
+  if (d.twofaRecClose) { state.twofaRec = { remaining: (state.twofaRec && state.twofaRec.remaining) || 0 }; loadRecovery().then(render).catch(() => {}); return; }
+  if (d.twofaRecCopy) {
+    await copyToClipboard((state.twofaRec && state.twofaRec.codes ? state.twofaRec.codes.join('\n') : ''));
+    return;
+  }
+  if (d.twofaRecSave) {
+    const passEl = document.getElementById('twofaRecPass');
+    try {
+      const res = await api('/api/2fa/recovery', { method: 'POST', body: { password: passEl ? passEl.value : '' } });
+      state.twofaRec = { codes: res.codes || [], remaining: res.remaining || 0 };
+      toast('الأكواد اتولدت. احفظها دلوقتي — مش هتظهر تاني.');
+      render();
+    } catch (error) {
+      state.twofaRec = { ...(state.twofaRec || {}), form: true, error: error.message || 'مش قادرين نعمل الأكواد.' };
+      render();
     }
     return;
   }
