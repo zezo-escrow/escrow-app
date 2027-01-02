@@ -1981,7 +1981,8 @@ async function handleApi(req, res, pathname) {
     if (last && nowMs - last < 60_000) return json(res, 429, { error: 'استنى دقيقة قبل ما تطلب لينك تاني.' });
     forgotRate.set(email, nowMs);
     const row = await prep('SELECT id, name, email, email_verified_at FROM users WHERE lower(email) = ? AND deleted_at IS NULL').get(email);
-    if (row) {
+    // الاسترجاع بالإيميل للإيميلات المتأكدة بس: إيميل مش متأكد مش بيثبت إن صاحبه صاحب الحساب.
+    if (row && row.email_verified_at) {
       const tok = crypto.randomBytes(24).toString('hex');
       const expires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
       await prep("INSERT INTO password_changes(user_id, token, pass_hash, expires_at, used, created_at, kind) VALUES(?,?,?,?,0,?,'reset')")
@@ -2006,11 +2007,31 @@ async function handleApi(req, res, pathname) {
     if (password.length < 6) return json(res, 400, { error: 'الباسورد الجديد لازم 6 حروف أو أكتر.' });
     const row = await prep("SELECT * FROM password_changes WHERE token = ? AND used = 0 AND kind = 'reset'").get(token);
     if (!row || Date.now() > Date.parse(row.expires_at)) return json(res, 400, { error: 'اللينك انتهت صلاحيته. اطلب لينك جديد.', expired: true });
+    const owner = await prep('SELECT id, name, email, totp_on FROM users WHERE id = ?').get(row.user_id);
     await prep('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(password), row.user_id);
     await prep('UPDATE password_changes SET used = 1 WHERE id = ?').run(row.id);
     // كل الجلسات القديمة بتتقفل.
     await prep('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
-    return json(res, 200, { ok: true });
+    // الاسترجاع بالإيميل بيثبت ملكية الإيميل، فبيقفل التحقق بخطوتين كمان — وإلا صاحب الحساب
+    // اللي ضاع منه الأبلكيشن يفضل مقفول بره حسابه. وبنبلغه على طول في التطبيق وعلى الإيميل.
+    const had2fa = !!(owner && Number(owner.totp_on) === 1);
+    if (had2fa) {
+      await prep('UPDATE users SET totp_on = 0, totp_secret = NULL WHERE id = ?').run(row.user_id);
+      await prep('DELETE FROM recovery_codes WHERE user_id = ?').run(row.user_id);
+      await addNotice(row.user_id, 'warn',
+        'اتعمل استرجاع باسورد من لينك الإيميل، عشان كده التحقق بخطوتين اتقفل وأكواد الاسترجاع القديمة اتلغت. شغّله تاني من الإعدادات.',
+        null);
+    }
+    if (owner && owner.email) {
+      void sendMail({
+        to: owner.email,
+        subject: had2fa ? 'باسورد Sro Market اتغير والتحقق بخطوتين اتقفل' : 'باسورد Sro Market اتغير',
+        text: `أهلاً ${owner.name},\n\nالباسورد بتاع حسابك في Sro Market اتغير من لينك الاسترجاع اللي وصلك على الإيميل ده.\n`
+          + (had2fa ? 'وعشان الاسترجاع بيتم بالإيميل، التحقق بخطوتين اتقفل وأكواد الاسترجاع القديمة اتلغت. افتح الإعدادات وشغّل التحقق بخطوتين تاني، واعمل أكواد استرجاع جديدة.\n' : '')
+          + '\nكل الجلسات القديمة اتقفلت. لو مش انت اللي عملت كده، كلّم المسؤول من صفحة المساعدة والدعم على طول.',
+      });
+    }
+    return json(res, 200, { ok: true, twofaCleared: had2fa });
   }
 
   // إضافة إيميل لحساب قديم مكنش عليه إيميل (زي حساب المسؤول).
