@@ -738,7 +738,7 @@ const STATUS_AR = {
   canceled: 'الأوردر اتلغى',
 };
 
-const APP_URL = 'https://escrow-app-gtdb.onrender.com';
+const APP_URL = 'https://sromarket.online';
 
 // تنبيه إيميل لطرف في أوردر. بيتبعت في الخلفية ومش بيوقف الطلب لو الإرسال فشل.
 async function emailParty(userId, subject, text) {
