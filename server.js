@@ -334,6 +334,8 @@ async function initDb() {
     used INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   )`);
+  await pool.query("ALTER TABLE password_changes ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'change'");
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_soft INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS name TEXT');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS pass_hash TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS email_codes_email_idx ON email_codes (lower(email))');
@@ -450,6 +452,7 @@ function readBody(req) {
 }
 
 const crashRate = new Map();
+const forgotRate = new Map();
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
@@ -503,7 +506,7 @@ async function currentUser(req) {
     }
   }
   if (!userId) return null;
-  const row = await prep('SELECT id, name, role, perm, created_at, photo, theme, lang, phone, agreed_at, email, email_verified_at, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(userId);
+  const row = await prep('SELECT id, name, role, perm, created_at, photo, theme, lang, phone, agreed_at, email, email_verified_at, email_soft, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(userId);
   if (!row) return null;
   // آخر ظهور: بنحدثه مرة كل دقيقتين بالكتير عشان مانضربش الداتابيز مع كل طلب.
   try {
@@ -522,7 +525,7 @@ async function currentUser(req) {
     photoUrl: row.photo ? `/api/user-photo/${row.id}` : null,
     theme: row.theme || 'dark', lang: row.lang || 'ar',
     phone: row.phone || null, agreedAt: row.agreed_at || null,
-    email: row.email || null, emailVerified: !!row.email_verified_at, emailAlerts: Number(row.email_alerts == null ? 1 : row.email_alerts) === 1,
+    email: row.email || null, emailVerified: !!row.email_verified_at, emailSoft: Number(row.email_soft || 0) === 1, emailAlerts: Number(row.email_alerts == null ? 1 : row.email_alerts) === 1,
     blockedAds: !!row.blocked_ads, warnCount: Number(row.warn_count || 0),
   };
 }
@@ -1115,7 +1118,7 @@ async function handleApi(req, res, pathname) {
 
   // حساب عنده إيميل ومأكدوش: مفيش أي وصول غير لشاشة التأكيد وإعادة الإرسال.
   const VERIFY_ALLOWED = ['/api/me', '/api/email/resend-verify', '/api/email/resend-verify-public', '/api/signup/verify', '/api/logout', '/api/config', '/api/app/version', '/api/push/key', '/api/notices/read'];
-  if (user && user.email && !user.emailVerified && !VERIFY_ALLOWED.includes(pathname)) {
+  if (user && user.email && !user.emailVerified && !user.emailSoft && !VERIFY_ALLOWED.includes(pathname)) {
     return json(res, 403, {
       error: 'لازم تأكد إيميلك الأول. افتح الرسالة اللي بعتناها على ' + user.email + ' واضغط اللينك، وبعدها كل حاجة هتشتغل.',
       needsVerify: true,
@@ -1154,7 +1157,7 @@ async function handleApi(req, res, pathname) {
   // لينك تأكيد تغيير الباسورد: التغيير مش بيسري غير لما يتفتح.
   if (pathname === '/confirm-password' && method === 'GET') {
     const t = String(new URL(req.url, 'https://x').searchParams.get('t') || '').trim();
-    const row = t ? await prep("SELECT * FROM password_changes WHERE token = ? AND used = 0").get(t) : null;
+    const row = t ? await prep("SELECT * FROM password_changes WHERE token = ? AND used = 0 AND COALESCE(kind,'change') = 'change'").get(t) : null;
     if (!row || Date.now() > Date.parse(row.expires_at)) {
       res.writeHead(302, { location: '/?password=bad' });
       res.end();
@@ -1549,6 +1552,63 @@ async function handleApi(req, res, pathname) {
     const keep = parseCookies(req).sid;
     if (keep) await prep('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(user.id, keep);
     return json(res, 200, { ok: true, noEmail: true });
+  }
+
+  // نسيت الباسورد: بنبعت لينك صالح ساعة. الرد واحد سواء الإيميل متسجل أو لأ.
+  if (pathname === '/api/password/forgot' && method === 'POST') {
+    const body = await readBody(req);
+    const email = validEmail(body.email);
+    if (!email) return json(res, 400, { error: 'اكتب إيميل صح، زي name@gmail.com.' });
+    const nowMs = Date.now();
+    const last = forgotRate.get(email);
+    if (last && nowMs - last < 60_000) return json(res, 429, { error: 'استنى دقيقة قبل ما تطلب لينك تاني.' });
+    forgotRate.set(email, nowMs);
+    const row = await prep('SELECT id, name, email, email_verified_at FROM users WHERE lower(email) = ? AND deleted_at IS NULL').get(email);
+    if (row) {
+      const tok = crypto.randomBytes(24).toString('hex');
+      const expires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      await prep("INSERT INTO password_changes(user_id, token, pass_hash, expires_at, used, created_at, kind) VALUES(?,?,?,?,0,?,'reset')")
+        .run(row.id, tok, '', expires, now());
+      const link = `${publicBase(req)}/reset-password?t=${tok}`;
+      const sent = await sendMail({
+        to: row.email,
+        subject: 'إعادة تعيين باسورد Sro Market',
+        text: `أهلاً ${row.name},\n\nوصلنا طلب إنك نسيت باسورد حسابك في Sro Market. افتح اللينك ده وحط باسورد جديد:\n${link}\n\nاللينك صالح ساعة واحدة، وكل الجلسات القديمة هتتقفل بعد ما تحط الباسورد. لو مش انت اللي طلبته، اتجاهل الرسالة وباسوردك هيفضل زي ما هو.`,
+      });
+      if (!sent.ok) console.error('reset mail failed', String(sent.body || sent.reason || '').slice(0, 120));
+    }
+    return json(res, 200, { sent: true });
+  }
+
+  // تعيين باسورد جديد من لينك «نسيت الباسورد».
+  if (pathname === '/api/password/reset' && method === 'POST') {
+    const body = await readBody(req);
+    const token = String(body.token || '').trim();
+    const password = String(body.password || '');
+    if (!token) return json(res, 400, { error: 'اللينك مش مظبوط.' });
+    if (password.length < 6) return json(res, 400, { error: 'الباسورد الجديد لازم 6 حروف أو أكتر.' });
+    const row = await prep("SELECT * FROM password_changes WHERE token = ? AND used = 0 AND kind = 'reset'").get(token);
+    if (!row || Date.now() > Date.parse(row.expires_at)) return json(res, 400, { error: 'اللينك انتهت صلاحيته. اطلب لينك جديد.', expired: true });
+    await prep('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(password), row.user_id);
+    await prep('UPDATE password_changes SET used = 1 WHERE id = ?').run(row.id);
+    // كل الجلسات القديمة بتتقفل.
+    await prep('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
+    return json(res, 200, { ok: true });
+  }
+
+  // إضافة إيميل لحساب قديم مكنش عليه إيميل (زي حساب المسؤول).
+  if (pathname === '/api/account/email' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.email) return json(res, 400, { error: 'الحساب عليه إيميل بالفعل.' });
+    const body = await readBody(req);
+    const email = validEmail(body.email);
+    if (!email) return json(res, 400, { error: 'اكتب إيميل صح، زي name@gmail.com.' });
+    const taken = await prep('SELECT id FROM users WHERE lower(email) = ?').get(email);
+    if (taken) return json(res, 400, { error: 'الإيميل ده مستخدم في حساب تاني.' });
+    await prep('UPDATE users SET email = ?, email_soft = 1 WHERE id = ?').run(email, user.id);
+    const row = await prep('SELECT id, name, email FROM users WHERE id = ?').get(user.id);
+    const mail = await sendVerifyEmail(req, row);
+    return json(res, 200, { email, sent: mail.sent.ok });
   }
 
   if (pathname === '/api/logout' && method === 'POST') {
