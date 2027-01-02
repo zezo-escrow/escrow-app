@@ -794,6 +794,9 @@ const STATUS_AR = {
   canceled: 'الأوردر اتلغى',
 };
 
+// ترتيب موحد لكل قوائم الأوردرات: المفتوح الأول وبعده المقفول (خلص/اتلغى).
+const OPEN_FIRST = "CASE WHEN o.status IN ('done','canceled') THEN 1 ELSE 0 END, o.id DESC";
+
 const APP_URL = 'https://sromarket.online';
 
 // تنبيه إيميل لطرف في أوردر. بيتبعت في الخلفية ومش بيوقف الطلب لو الإرسال فشل.
@@ -1608,8 +1611,8 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   if (pathname === '/api/orders' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const rows = user.role === 'middle'
-      ? await prep(`${orderSelect} ORDER BY o.id DESC LIMIT 200`).all()
-      : await prep(`${orderSelect} WHERE o.seller_id = ? OR o.buyer_id = ? ORDER BY o.id DESC LIMIT 200`).all(user.id, user.id);
+      ? await prep(`${orderSelect} ORDER BY ${OPEN_FIRST} LIMIT 200`).all()
+      : await prep(`${orderSelect} WHERE o.seller_id = ? OR o.buyer_id = ? ORDER BY ${OPEN_FIRST} LIMIT 200`).all(user.id, user.id);
     return json(res, 200, { orders: rows.map((r) => orderView(r, user)) });
   }
 
