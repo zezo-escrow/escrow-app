@@ -1352,6 +1352,25 @@ const STATUS_AR = {
 const OPEN_FIRST = "CASE WHEN o.status IN ('done','canceled') THEN 1 ELSE 0 END, o.id DESC";
 
 const APP_URL = 'https://sromarket.online';
+const { say, normLang } = require('./server-strings');
+
+// لغة صاحب الحساب: كل إشعار أو إيميل بيتكتب بلغته هو، مش بلغة اللي بعته.
+async function langOfUser(userId) {
+  try {
+    const row = await prep('SELECT lang FROM users WHERE id = ?').get(userId);
+    return normLang(row && row.lang);
+  } catch (error) { return 'ar'; }
+}
+
+async function notice(userId, kind, template, params, ref) {
+  const lang = await langOfUser(userId);
+  return addNotice(userId, kind, say(lang, template, params), ref);
+}
+
+async function mailTo(userId, subjectTpl, subjectParams, bodyTpl, bodyParams) {
+  const lang = await langOfUser(userId);
+  return emailParty(userId, say(lang, subjectTpl, subjectParams), say(lang, bodyTpl, bodyParams));
+}
 
 // تنبيه إيميل لطرف في أوردر. بيتبعت في الخلفية ومش بيوقف الطلب لو الإرسال فشل.
 async function emailParty(userId, subject, text) {
@@ -2026,7 +2045,7 @@ async function handleApi(req, res, pathname) {
     await prep('UPDATE login_challenges SET used = 1 WHERE token = ?').run(ch.token);
     if (usedRecovery) {
       const left = await prep('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').get(row.id);
-      await addNotice(row.id, 'warn', `اتستخدم كود استرجاع للدخول على حسابك. فاضل ${Number(left.n || 0)} كود. اعمل أكواد جديدة من الإعدادات لو خلصوا.`, null);
+      await notice(row.id, 'warn', 'اتستخدم كود استرجاع للدخول على حسابك. فاضل {0} كود. اعمل أكواد جديدة من الإعدادات لو خلصوا.', [Number(left.n || 0)], null);
     }
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
@@ -2425,8 +2444,9 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
       await prep('UPDATE offers SET reserved = GREATEST(0, COALESCE(reserved,0) - ?) WHERE id = ?').run(request.amount, request.offer_id);
       // صاحب الطلب لازم يعرف إنه اترفض، وإلا الطلب بيختفي من غير أي تفسير.
       const reqOffer = await prep('SELECT server, item, amount FROM offers WHERE id = ?').get(request.offer_id);
-      await addNotice(request.requester_id, 'order_rejected',
-        `طلبك على إعلان ${reqOffer ? reqOffer.server : ''} (${reqOffer ? qtyText(itemOf(reqOffer.item), request.amount) : ''}) اترفض. تقدر تطلب من إعلان تاني.`,
+      await notice(request.requester_id, 'order_rejected',
+        'طلبك على إعلان {0} ({1}) اترفض. تقدر تطلب من إعلان تاني.',
+        [reqOffer ? reqOffer.server : '', reqOffer ? qtyText(itemOf(reqOffer.item), request.amount) : ''],
         `request:${request.id}`);
       return json(res, 200, { ok: true, status: 'rejected' });
     }
@@ -2456,14 +2476,15 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
       .run(code, offer.id, offer.kind, itemOf(offer.item), offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod, Number(request.from_wallet || 0));
     await prep("UPDATE order_requests SET status = 'accepted', order_id = ? WHERE id = ?").run(info.rows[0].id, request.id);
     const orderRef = `order:${info.rows[0].id}`;
-    await addNotice(request.requester_id, 'order_open', `أوردرك ${code} اتفتح على ${offer.server} (${qtyText(itemOf(offer.item), request.amount)}). الوسيط ${middle.name} هيتابع الخطوات.`, orderRef);
-    await addNotice(offer.user_id, 'order_open', `أوردر ${code} اتفتح على إعلانك في ${offer.server}. الوسيط ${middle.name} بدأ الخطوات.`, orderRef);
+    await notice(request.requester_id, 'order_open', 'أوردرك {0} اتفتح على {1} ({2}). الوسيط {3} هيتابع الخطوات.',
+      [code, offer.server, qtyText(itemOf(offer.item), request.amount), middle.name], orderRef);
+    await notice(offer.user_id, 'order_open', 'أوردر {0} اتفتح على إعلانك في {1}. الوسيط {2} بدأ الخطوات.',
+      [code, offer.server, middle.name], orderRef);
     await notifyMiddles('middle', `أوردر جديد مستني وساطتك: ${code} — ${qtyText(itemOf(offer.item), request.amount)} على ${offer.server}.`, user.id, orderRef);
     const row = await prep(`${orderSelect} WHERE o.id = ?`).get(info.rows[0].id);
-    void emailParty(request.requester_id, `أوردرك ${code} اتفتح`,
-      `صاحب الإعلان وافق على طلبك.\nرقم الأوردر: ${code}\nالسيرفر: ${offer.server}\nالكمية: ${qtyText(offer.item, request.amount)}\n`
-      + `القيمة: ${dealPrice} ${reqCurrency === 'USD' ? 'دولار' : 'جنيه'}\nالوسيط: ${middle.name}\n\n`
-      + 'افتح التطبيق واتابع خطوات الأوردر.');
+    void mailTo(request.requester_id, 'أوردرك {0} اتفتح', [code],
+      'صاحب الإعلان وافق على طلبك.\nرقم الأوردر: {0}\nالسيرفر: {1}\nالكمية: {2}\nالقيمة: {3} {4}\nالوسيط: {5}\n\nافتح التطبيق واتابع خطوات الأوردر.',
+      [code, offer.server, qtyText(offer.item, request.amount), dealPrice, reqCurrency === 'USD' ? 'USD' : 'EGP', middle.name]);
     return json(res, 200, { order: orderView(row, user), status: 'accepted' });
   }
 
@@ -2537,14 +2558,15 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     }
     const reqBody = `طلب جديد على إعلانك: ${user.name} عايز ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. افتح «أوردراتي» توافق أو ترفض.`;
     const reqRef = `request:${info.rows[0].id}`;
-    await addNotice(offer.user_id, 'order_request', reqBody, reqRef);
+    await notice(offer.user_id, 'order_request', 'طلب أوردر جديد: {0} طلب {1} من إعلان {2} بـ{3}. لسه مستني موافقة صاحب الإعلان.',
+      [user.name, qtyText(oItem, wanted), offer.server, moneyText(dealPrice, currency)], reqRef);
     // المشتري كمان لازم يشوف إن طلبه اتبعت — من غير كده الشاشة بتبان كأن مفيش حاجة حصلت.
-    await addNotice(user.id, 'order_request_sent', `طلبك اتبعت لصاحب الإعلان: ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. مستني موافقته.`, reqRef);
+    await notice(user.id, 'order_request_sent', 'طلبك اتبعت لصاحب الإعلان: {0} على {1} بـ{2}. مستني موافقته.',
+      [qtyText(oItem, wanted), offer.server, moneyText(dealPrice, currency)], reqRef);
     await notifyMiddles('admin_order_request', `طلب أوردر جديد: ${user.name} طلب ${qtyText(oItem, wanted)} من إعلان ${offer.server} بـ${moneyText(dealPrice, currency)}. لسه مستني موافقة صاحب الإعلان.`, user.id, reqRef);
-    void emailParty(offer.user_id, `طلب جديد على إعلانك — ${offer.server}`,
-      `${user.name} طلب ${qtyText(oItem, wanted)} من إعلانك على سيرفر ${offer.server}.\n`
-      + `قيمة الصفقة: ${dealPrice} ${currency === 'USD' ? 'دولار (Binance)' : 'جنيه (فودافون كاش)'}.\n`
-      + 'افتح التطبيق من «طلباتي» توافق أو ترفض. الأوردر مش هيتفتح غير لما توافق.');
+    void mailTo(offer.user_id, 'طلب جديد على إعلانك — {0}', [offer.server],
+      '{0} طلب {1} من إعلانك على سيرفر {2}.\nقيمة الصفقة: {3} {4}.\nافتح التطبيق من «طلباتي» توافق أو ترفض. الأوردر مش هيتفتح غير لما توافق.',
+      [user.name, qtyText(oItem, wanted), offer.server, dealPrice, currency === 'USD' ? 'USD (Binance)' : 'EGP (Vodafone Cash)']);
     return json(res, 200, { request: { id: Number(info.rows[0].id), status: 'pending', amount: wanted, price: dealPrice } });
   }
 
@@ -2593,7 +2615,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
       .run(row.id, user.id, amount, row.currency || 'EGP', dest || null, reference, paidAt, note || null, now());
     await prep('UPDATE orders SET pay_to = ? WHERE id = ?').run(dest || null, row.id);
     await notifyMiddles('middle', `تحويل مسجل على أوردر ${row.code}: ${moneyText(amount, row.currency || 'EGP')} — مرجع ${reference}. راجعه وأكد إن الفلوس وصلت.`, user.id, `order:${row.id}`);
-    await addNotice(row.buyer_id, 'order_status', `تحويلك على أوردر ${row.code} اتسجل. مستني الوسيط يأكد إن الفلوس وصلت.`, `order:${row.id}`);
+    await notice(row.buyer_id, 'order_status', 'تحويلك على أوردر {0} اتسجل. مستني الوسيط يأكد إن الفلوس وصلت.', [row.code], `order:${row.id}`);
     const tr = await prep('SELECT * FROM order_transfers WHERE id = ?').get(info.rows[0].id);
     return json(res, 200, { ok: true, transfer: transferView(tr) });
   }
@@ -2611,13 +2633,13 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     await prep('UPDATE order_transfers SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(decision, user.id, now(), tr.id);
     if (decision === 'confirmed' && row.status === 'silk') {
       await prep("UPDATE orders SET status = 'paid', status_at = ? WHERE id = ?").run(now(), row.id);
-      await addNotice(row.seller_id, 'order_status', `فلوس أوردر ${row.code} اتأكدت عند الوسيط. جهّز تسليم السلك.`, `order:${row.id}`);
+      await notice(row.seller_id, 'order_status', 'فلوس أوردر {0} اتأكدت عند الوسيط. جهّز تسليم السلك.', [row.code], `order:${row.id}`);
     }
-    await addNotice(row.buyer_id, decision === 'confirmed' ? 'order_status' : 'order_status',
+    await notice(row.buyer_id, 'order_status',
       decision === 'confirmed'
-        ? `تحويلك على أوردر ${row.code} اتأكد. الأوردر ماشي في خطواته.`
-        : `تحويلك على أوردر ${row.code} اترفض. راجع المبلغ أو المرجع وابعته تاني.`,
-      `order:${row.id}`);
+        ? 'تحويلك على أوردر {0} اتأكد. الأوردر ماشي في خطواته.'
+        : 'تحويلك على أوردر {0} اترفض. راجع المبلغ أو المرجع وابعته تاني.',
+      [row.code], `order:${row.id}`);
     return json(res, 200, { ok: true, status: decision });
   }
 
@@ -2667,8 +2689,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     await prep("UPDATE orders SET status = 'disputed' WHERE id = ?").run(row.id);
     const others = [row.seller_id, row.buyer_id, row.middle_id].filter((id) => id !== user.id);
     for (const id of others) {
-      await prep('INSERT INTO notices(user_id, kind, body, created_at, ref) VALUES(?,?,?,?,?)')
-        .run(id, 'warn', `اتفتح نزاع على أوردر ${row.code} بسبب: ${reason}. المسؤول هيراجعه.`, now(), `order:${row.id}`);
+      await notice(id, 'warn', 'اتفتح نزاع على أوردر {0} بسبب: {1}. المسؤول هيراجعه.', [row.code, reason], `order:${row.id}`);
       void emailParty(id, `نزاع مفتوح على أوردر ${row.code}`,
         `${user.name} فتح نزاع على الأوردر ${row.code} بسبب: ${reason}.\n`
         + 'الأوردر متوقف لحد ما المسؤول يراجعه. تقدر تكتب موقفك في شات الأوردر.');
@@ -2721,8 +2742,8 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     await prep('UPDATE disputes SET status = ?, resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ?')
       .run(action === 'cancel' ? 'canceled' : 'resolved', note || (action === 'cancel' ? 'اتلغى الأوردر' : 'الأوردر رجع زي ما كان'), user.id, now(), d.id);
     for (const id of [order.seller_id, order.buyer_id, order.middle_id]) {
-      await prep('INSERT INTO notices(user_id, kind, body, created_at, ref) VALUES(?,?,?,?,?)')
-        .run(id, action === 'cancel' ? 'warn' : 'info', `نزاع أوردر ${order.code} اتحل: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.`, now(), `order:${order.id}`);
+      await notice(id, action === 'cancel' ? 'warn' : 'info', 'نزاع أوردر {0} اتحل: {1}.',
+        [order.code, note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')], `order:${order.id}`);
       void emailParty(id, `نزاع أوردر ${order.code} اتحل`,
         `المسؤول حسم النزاع على الأوردر ${order.code}: ${note || (action === 'cancel' ? 'الأوردر اتلغى' : 'الأوردر رجع زي ما كان')}.\n`
         + (action === 'cancel' ? 'الكمية رجعت للإعلان.' : 'الأوردر رجع لحالته اللي كان عليها قبل النزاع.'));
@@ -2795,10 +2816,11 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
       throw error;
     }
     for (const id of [row.seller_id, row.buyer_id, row.middle_id].filter((x) => x !== user.id)) {
-      void emailParty(id, `أوردر ${row.code}: ${STATUS_AR[target] || target}`,
-        `حالة الأوردر ${row.code} بقت: ${STATUS_AR[target] || target}.\n`
-        + `السيرفر ${row.server} — ${qtyText(row.item, row.amount)}.\n\n`
-        + 'افتح التطبيق تشوف التفاصيل والخطوة الجاية.');
+      const statusLang = await langOfUser(id);
+      const statusLabel = say(statusLang, STATUS_AR[target] || target);
+      void emailParty(id, say(statusLang, 'أوردر {0}: {1}', [row.code, statusLabel]),
+        say(statusLang, 'حالة الأوردر {0} بقت: {1}\nالسيرفر {2} — {3}.\n\nافتح التطبيق تشوف التفاصيل والخطوة الجاية.',
+          [row.code, statusLabel, row.server, qtyText(row.item, row.amount)]));
     }
     const updated = await prep(`${orderSelect} WHERE o.id = ?`).get(row.id);
     return json(res, 200, { order: orderView(updated, user) });
