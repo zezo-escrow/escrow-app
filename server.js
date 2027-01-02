@@ -375,6 +375,14 @@ async function initDb() {
     created_at TEXT NOT NULL,
     PRIMARY KEY (ref, kind)
   )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS recovery_codes (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    code_hash TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS recovery_codes_user_idx ON recovery_codes (user_id, used_at)');
   await pool.query(`CREATE TABLE IF NOT EXISTS login_challenges (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -547,7 +555,7 @@ async function currentUser(req) {
     }
   }
   if (!userId) return null;
-  const row = await prep('SELECT id, name, role, perm, created_at, photo, theme, lang, phone, agreed_at, email, email_verified_at, email_soft, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(userId);
+  const row = await prep('SELECT id, name, role, perm, created_at, photo, theme, lang, phone, agreed_at, email, email_verified_at, email_soft, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen, totp_on FROM users WHERE id = ?').get(userId);
   if (!row) return null;
   // آخر ظهور: بنحدثه مرة كل دقيقتين بالكتير عشان مانضربش الداتابيز مع كل طلب.
   try {
@@ -965,6 +973,15 @@ function totpVerify(secret, code) {
   }
   return false;
 }
+
+// أكواد استرجاع لمرة واحدة: بتتخزن مشفرة، وبتظهر للمستخدم مرة واحدة بس وقت إنشائها.
+function makeRecoveryCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 10; i += 1) out += alphabet[crypto.randomInt(alphabet.length)];
+  return `${out.slice(0, 5)}-${out.slice(5)}`;
+}
+const normalizeRecovery = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 function transferView(row) {
   if (!row) return null;
@@ -1428,6 +1445,28 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, { ok: true, totpOn: false });
   }
 
+  if (pathname === '/api/2fa/recovery' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const row = await prep('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').get(user.id);
+    return json(res, 200, { remaining: Number(row.n || 0), enabled: Number(user.totp_on || 0) === 1 });
+  }
+
+  if (pathname === '/api/2fa/recovery' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const me = await prep('SELECT pass_hash FROM users WHERE id = ?').get(user.id);
+    if (!me || !checkPassword(String(body.password || ''), me.pass_hash)) return json(res, 400, { error: 'الباسورد غلط.' });
+    await prep('DELETE FROM recovery_codes WHERE user_id = ?').run(user.id);
+    const codes = [];
+    for (let i = 0; i < 8; i += 1) {
+      const code = makeRecoveryCode();
+      codes.push(code);
+      await prep('INSERT INTO recovery_codes(user_id, code_hash, created_at) VALUES(?,?,?)')
+        .run(user.id, hashPassword(normalizeRecovery(code)), now());
+    }
+    return json(res, 200, { codes, remaining: codes.length });
+  }
+
   // ===== بيانات استلام الفلوس (للمسؤول) =====
   if (pathname === '/api/admin/payments' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
@@ -1870,10 +1909,31 @@ async function handleApi(req, res, pathname) {
     if (!ch || Number(ch.used) === 1) return json(res, 400, { error: 'الجلسة انتهت. سجل دخول تاني.' });
     if (new Date(ch.expires_at).getTime() < Date.now()) return json(res, 400, { error: 'الكود انتهت مدته. سجل دخول تاني.' });
     const row = await prep('SELECT * FROM users WHERE id = ?').get(ch.user_id);
-    if (!row || !row.totp_secret || !totpVerify(row.totp_secret, body.code)) {
-      return json(res, 401, { error: 'الكود غلط. جرّب الكود اللي في تطبيق المصادقة دلوقتي.' });
+    if (!row) return json(res, 401, { error: 'الكود غلط. جرّب الكود اللي في تطبيق المصادقة دلوقتي.' });
+    const typed = String(body.code || '').trim();
+    const normalized = normalizeRecovery(typed);
+    let accepted = false;
+    let usedRecovery = false;
+    if (normalized.length === 10) {
+      const list = await prep('SELECT id, code_hash FROM recovery_codes WHERE user_id = ? AND used_at IS NULL ORDER BY id').all(row.id);
+      for (const rc of list) {
+        if (checkPassword(normalized, rc.code_hash)) {
+          await prep('UPDATE recovery_codes SET used_at = ? WHERE id = ?').run(now(), rc.id);
+          accepted = true;
+          usedRecovery = true;
+          break;
+        }
+      }
+    }
+    if (!accepted) accepted = totpVerify(row.totp_secret, typed);
+    if (!accepted) {
+      return json(res, 401, { error: 'الكود غلط. جرّب الكود اللي في تطبيق المصادقة، أو كود استرجاع لو التطبيق ضاع.' });
     }
     await prep('UPDATE login_challenges SET used = 1 WHERE token = ?').run(ch.token);
+    if (usedRecovery) {
+      const left = await prep('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').get(row.id);
+      await addNotice(row.id, 'warn', `اتستخدم كود استرجاع للدخول على حسابك. فاضل ${Number(left.n || 0)} كود. اعمل أكواد جديدة من الإعدادات لو خلصوا.`, null);
+    }
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
