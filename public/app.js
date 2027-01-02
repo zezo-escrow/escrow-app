@@ -1339,6 +1339,7 @@ function settingsView() {
            <div class="actions"><button class="btn primary" data-twofa-enable="1">فعّل التحقق</button><button class="btn ghost" data-twofa-cancel="1">إلغاء</button></div>`
         : `<p class="info-note">${state.me?.totpOn ? 'التحقق بخطوتين شغال على حسابك: بعد الباسورد هيطلب منك كود من تطبيق المصادقة.' : 'التحقق بخطوتين بيحمي حسابك لو حد عرف الباسورد. محتاج تطبيق مصادقة على موبايلك.'}</p>
            <div class="fact-line"><span>الحالة</span><b>${state.me?.totpOn ? 'مفعّل' : 'مقفول'}</b></div>
+           ${state.me?.totpOn ? '<p class="info-note">بعد ما تدخل الكود مرة على الجهاز ده، مش هيطلبه منك تاني. بيطلبه بس لو دخلت من جهاز تاني، أو عملت استرجاع للحساب، أو قفلت التحقق وشغّلته تاني.</p>' : ''}
            ${state.twofa?.offForm
              ? `<div class="field"><label for="twofaPass">الباسورد عشان تأكد الإقفال</label><input id="twofaPass" type="password" autocomplete="current-password" /></div>
                 ${state.twofa.error ? `<p class="error">${esc(state.twofa.error)}</p>` : ''}
