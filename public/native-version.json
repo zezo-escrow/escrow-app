@@ -1,8 +1,8 @@
 {
   "packageName": "online.sromarket.app",
-  "versionName": "0.0.1-probe",
-  "versionCode": 1,
-  "notes": "probe build - wiring test only",
-  "builtAt": "2027-01-02T14:25:00Z",
+  "versionName": null,
+  "versionCode": null,
+  "notes": "",
+  "builtAt": null,
   "apkFile": "sromarket-native.apk"
 }
