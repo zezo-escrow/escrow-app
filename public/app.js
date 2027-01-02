@@ -169,7 +169,11 @@ function translateText(raw) {
     .filter((k) => k.length > 3 && out.includes(k))
     .sort((a, b) => b.length - a.length);
   if (!keys.length) return raw;
-  for (const key of keys) out = out.split(key).join(table[key]);
+  for (const key of keys) {
+    const safe = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[^\\u0600-\\u06FF])${safe}(?=[^\\u0600-\\u06FF]|$)`, 'g');
+    out = out.replace(re, (match, before) => before + table[key]);
+  }
   return out;
 }
 
