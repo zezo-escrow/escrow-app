@@ -14,6 +14,7 @@ const state = {
   currency: 'all',
   sort: 'newest',
   usdEgp: 50,
+  pub: null,
   selectedOffer: null,
   query: '',
   kind: 'all',
@@ -703,7 +704,9 @@ function homeInfo() {
       <div class="hero-stat"><b>٤</b><span>خطوات</span></div>
       <div class="hero-stat"><b>${servers.length || 8}</b><span>سيرفرات</span></div>
     </div>
+    ${proofRow()}
   </section>
+  ${contactBlock()}
 
 
   <section class="app-dl">
@@ -736,6 +739,12 @@ function homeInfo() {
       <li><b>٤</b><span>داخل تبيع لحد عنده إعلان شراء؟ الفلوس توصلك انت ناقصة العمولة.</span></li>
     </ol>
     <p class="info-note">العمولة بتتحسب وقت فتح الأوردر وبتفضل ثابتة عليه، والمشتري مش بيدفع أي زيادة عليها.</p>
+  </section>
+
+  <section class="info-card">
+    <h3 class="info-title">أسعار السيرفرات</h3>
+    <p class="info-line">أرخص سعر معروض في كل سيرفر، وتاريخ الأسعار يوم بيوم.</p>
+    <div class="actions"><button class="btn ghost" data-go="prices">شوف أسعار السيرفرات</button></div>
   </section>
 
   <section class="info-card">
@@ -967,6 +976,14 @@ function adminStatsView() {
       <p class="info-note">بيستخدم في ترتيب الإعلانات "أقل سعر" لما تبقى فيه إعلانات بالجنيه وإعلانات بالدولار.</p>
       <div class="field"><label for="usdEgp">الدولار = كام جنيه</label><input id="usdEgp" inputmode="numeric" value="${st.usdEgp}" /></div>
       <div class="actions"><button class="btn primary" data-save-rate="1">احفظ سعر الدولار</button></div>
+    </section>
+
+    <section class="info-card">
+      <h3 class="info-title">التواصل مع الوسيط</h3>
+      <p class="info-note">اللي تكتبه هنا بيظهر على الرئيسية وصفحة المساعدة وصفحة كل أوردر. سيب أي خانة فاضية وخلاص.</p>
+      <div class="field"><label for="supHours">ساعات العمل</label><input id="supHours" maxlength="120" placeholder="مثال: كل يوم من 4 العصر لـ12 بالليل" value="${esc((state.pub && state.pub.supportHours) || '')}" /></div>
+      <div class="field"><label for="supDiscord">لينك دعوة الديسكورد</label><input id="supDiscord" dir="ltr" maxlength="200" placeholder="https://discord.gg/xxxx" value="${esc((state.pub && state.pub.supportDiscord) || '')}" /></div>
+      <div class="actions"><button class="btn primary" data-save-contact="1">احفظ بيانات التواصل</button></div>
     </section>
 
     <div class="actions">
@@ -1511,6 +1528,7 @@ function supportView() {
   const threadName = isAdmin ? (state.supportThread?.name || '') : '';
   const messages = state.supportMessages || [];
   return `${header()}
+    ${isAdmin ? '' : contactBlock()}
     <h2>${isAdmin ? `دعم: ${esc(threadName)}` : 'التواصل مع الدعم'}</h2>
     <p class="muted">${isAdmin ? 'ردك بيوصل لصاحب الحساب في المحادثة دي.' : 'اكتب رسالتك للمسؤول، وهيوصلك رد هنا أول ما يفتح التطبيق.'}</p>
     ${isAdmin ? '<div class="actions"><button class="btn ghost" data-support-back="1">كل المحادثات</button></div>' : ''}
@@ -1766,6 +1784,7 @@ function offerView() {
       ${(offer.payments || []).includes('binance') ? `<div><dt>سعر الـ${per} (دولار)</dt><dd>${moneyIn(offer.unitPriceUsd || 0, 'USD')}</dd></div>` : ''}
       <div><dt>صاحب الإعلان</dt><dd><a class="linklike" href="/u/${encodeURIComponent(offer.seller || '')}">${esc(offer.seller)}</a></dd></div>
       <div><dt>تقييماته</dt><dd><button class="linklike" data-reviews="${offer.ownerId}" data-reviews-name="${esc(offer.seller || '')}">شوف تقييمات البايع</button></dd></div>
+      <div><dt>تاريخ أسعار ${esc(offer.server)}</dt><dd><button class="linklike" data-go="prices" data-price-server="${esc(offer.server)}">أسعار السيرفر</button></dd></div>
       <div><dt>طريقة الدفع</dt><dd>${(offer.payments || []).map((m) => PAY_LABEL[m] || m).join(' · ') || '—'}</dd></div>
       <div><dt>التواصل</dt><dd>${offer.contactHidden ? 'بيظهر بعد موافقة صاحب الإعلان' : esc(offer.contact || '—')}</dd></div>
       ${offer.payout ? `<div><dt>بيانات الاستلام</dt><dd>${[
@@ -2022,6 +2041,7 @@ function orderView() {
     <h2>أوردر ${esc(order.code)}</h2>
     <p class="code" dir="ltr">${esc(order.code)}</p>
     <p class="muted">${esc(kindLabel(order.kind, order.item))} · ${esc(order.server)} · اتفتح ${dayOf(order.createdAt)}</p>
+    ${(state.pub && (state.pub.supportDiscord || state.pub.supportHours)) ? `<p class="muted">${state.pub.supportHours ? `ساعات العمل: ${esc(state.pub.supportHours)}` : ''}${state.pub.supportHours && state.pub.supportDiscord ? ' · ' : ''}${state.pub.supportDiscord ? `<a href="${esc(state.pub.supportDiscord)}" target="_blank" rel="noopener">ديسكورد الوسيط</a>` : ''}</p>` : ''}
     <ol class="steps">
       ${order.status === 'canceled'
         ? '<li class="done"><span class="dot"></span><span>الأوردر ملغي</span></li>'
@@ -2677,13 +2697,48 @@ function reviewsView() {
   if (!r) return `${header()}<p class="muted">جاري التحميل…</p>`;
   return `${header()}
     <h2>تقييمات ${esc(state.reviewsName || 'الحساب')}</h2>
-    <p class="muted">${r.count ? `${r.count} تقييم · متوسط ${r.avg} من 5` : 'مفيش تقييمات لسه.'}</p>
+    <p class="muted">${r.count ? `${r.count} تقييم · متوسط ${r.avg} من 5` : ''}</p>
+    ${r.count ? '' : `<div class="empty"><p class="empty-title">لسه مفيش تقييمات</p><p class="muted">التقييم بيتفتح بعد أول صفقة بتخلص من غير نزاع. أول صفقة على الحساب ده هتبان هنا.</p></div>`}
     ${(r.reviews || []).map((x) => `<section class="info-card">
       <h3 class="info-title">${'★'.repeat(Math.max(0, Math.min(5, x.stars)))}${'☆'.repeat(5 - Math.max(0, Math.min(5, x.stars)))}</h3>
       ${x.comment ? `<p class="info-note">${esc(x.comment)}</p>` : '<p class="info-note muted">من غير تعليق</p>'}
       <div class="fact-line"><span>${esc(x.rater)}${x.code ? ` · <bdi>${esc(x.code)}</bdi>` : ''}</span><b>${dayOf(x.createdAt)}</b></div>
     </section>`).join('')}
   `;
+}
+
+async function loadPublicStats() {
+  try { state.pub = await api('/api/public-stats'); } catch (error) { state.pub = null; }
+}
+
+// التواصل مع الوسيط: بيظهر بس لما يكون فيه حاجة متظبطة، مفيش لينكات ميتة.
+function contactBlock() {
+  const pub = state.pub || {};
+  const hours = String(pub.supportHours || '').trim();
+  const discord = String(pub.supportDiscord || '').trim();
+  if (!hours && !discord) return '';
+  return `<section class="info-card">
+    <h3 class="info-title">كلّم الوسيط قبل ما تبدأ</h3>
+    ${hours ? `<p class="info-line">ساعات العمل: <b>${esc(hours)}</b></p>` : ''}
+    ${discord ? `<p class="info-note">عندك سؤال قبل ما تعمل حساب؟ اسأل على سيرفر الديسكورد الرسمي.</p>
+    <div class="actions"><a class="btn primary" href="${esc(discord)}" target="_blank" rel="noopener">افتح ديسكورد Sro Market</a></div>` : ''}
+  </section>`;
+}
+
+// أرقام حقيقية من الداتابيز، وبتظهر بس اللي مش صفر.
+function proofRow() {
+  const pub = state.pub || {};
+  const done = Number(pub.ordersDone || 0);
+  const silk = Number(pub.silkTraded || 0);
+  const gold = Number(pub.goldTraded || 0);
+  const mins = Number(pub.avgMinutes || 0);
+  const cells = [];
+  if (done > 0) cells.push(`<div class="hero-stat"><b>${done.toLocaleString('en-US')}</b><span>صفقة تمت</span></div>`);
+  if (silk > 0) cells.push(`<div class="hero-stat"><b>${qtyShort(silk)}</b><span>سلك اتوسّط</span></div>`);
+  if (gold > 0) cells.push(`<div class="hero-stat"><b>${qtyShort(gold)}</b><span>جولد اتوسّط</span></div>`);
+  if (mins > 0) cells.push(`<div class="hero-stat"><b>${mins < 60 ? `${mins} د` : `${Math.round(mins / 60)} س`}</b><span>متوسط التسليم</span></div>`);
+  if (!cells.length) return '';
+  return `<div class="hero-stats proof">${cells.join('')}</div>`;
 }
 
 async function loadPaySettings() {
@@ -3257,6 +3312,7 @@ async function loadRelease() {
 
 async function loadAll() {
   await loadRelease();
+  await loadPublicStats();
   const [offers, serverList] = await Promise.all([api('/api/offers'), api('/api/servers').catch(() => ({ servers: [] }))]);
   state.offers = offers.offers;
   state.servers = serverList.servers || [];
@@ -4532,6 +4588,19 @@ app.addEventListener('click', async (event) => {
       await loadAll();
       render();
       toast('الأوردر اتحدّث.');
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (target.dataset.saveContact) {
+    const supportHours = document.getElementById('supHours')?.value || '';
+    const supportDiscord = document.getElementById('supDiscord')?.value || '';
+    try {
+      const res = await api('/api/settings', { method: 'POST', body: { feePct: state.feePct, supportHours, supportDiscord } });
+      state.pub = Object.assign({}, state.pub || {}, { supportHours: res.supportHours, supportDiscord: res.supportDiscord });
+      toast('بيانات التواصل اتحفظت.');
+      render();
     } catch (error) {
       toast(error.message);
     }
