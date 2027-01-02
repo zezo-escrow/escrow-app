@@ -1015,9 +1015,19 @@ async function trustDevice(res, req, userId) {
 // الثقة مالهاش مدة: الجهاز بيفضل موثوق لحد ما يتشال بقرار (خروج، استرجاع، أو إعادة تشغيل التحقق).
 async function isTrustedDevice(req, userId) {
   const token = parseCookies(req).tfa;
-  if (!token) return false;
-  const row = await prep('SELECT id FROM trusted_devices WHERE user_id = ? AND token_hash = ?').get(userId, hashDeviceToken(token));
-  return !!row;
+  if (token) {
+    const row = await prep('SELECT id FROM trusted_devices WHERE user_id = ? AND token_hash = ?').get(userId, hashDeviceToken(token));
+    if (row) return true;
+  }
+  // تطبيق الموبايل مش بيعتمد على الكوكيز: توكن الجهاز اللي اتعمل بعد دخول ناجح
+  // (بعد الكود) هو نفسه إثبات إن الجهاز ده عدّى التحقق قبل كده.
+  const auth = String(req.headers.authorization || '');
+  const bearer = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+  if (bearer) {
+    const dev = await prep('SELECT user_id FROM device_tokens WHERE token = ?').get(bearer);
+    if (dev && Number(dev.user_id) === Number(userId)) return true;
+  }
+  return false;
 }
 
 function makeRecoveryCode() {
@@ -1492,6 +1502,10 @@ async function handleApi(req, res, pathname) {
     // التحقق اتشغّل من جديد: كل الأجهزة القديمة لازم تسأل عن الكود تاني، والجهاز ده بس يفضل موثوق.
     await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(user.id);
     await trustDevice(res, req, user.id).catch(() => {});
+    // الأجهزة التانية لازم تسأل عن الكود من جديد، والجهاز اللي فعّل هو اللي بيفضل داخل.
+    const enableBearer = String(req.headers.authorization || '');
+    const keepTok = enableBearer.toLowerCase().startsWith('bearer ') ? enableBearer.slice(7).trim() : '';
+    if (keepTok) await prep('DELETE FROM device_tokens WHERE user_id = ? AND token <> ?').run(user.id, keepTok);
     await logTotp(user.id, 'enable: stored totp_on=1');
     return json(res, 200, { ok: true, totpOn: true });
   }
@@ -2098,6 +2112,7 @@ async function handleApi(req, res, pathname) {
       await prep('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(row.user_id);
       await prep('DELETE FROM recovery_codes WHERE user_id = ?').run(row.user_id);
       await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(row.user_id);
+      await prep('DELETE FROM device_tokens WHERE user_id = ?').run(row.user_id);
       await addNotice(row.user_id, 'warn',
         'اتعمل استرجاع باسورد من لينك الإيميل، عشان كده التحقق بخطوتين اتقفل وأكواد الاسترجاع القديمة اتلغت. شغّله تاني من الإعدادات.',
         null);
