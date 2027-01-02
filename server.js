@@ -2054,12 +2054,25 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     return json(res, 200, { ok: true });
   }
 
-  if (pathname === '/api/app/version' && method === 'GET') {
-    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
-    const code = Number(await getSetting('app_version_code', '1'));
-    const name = await getSetting('app_version_name', '1.0.0');
-    const notes = await getSetting('app_version_notes', 'أول إصدار من تطبيق Sro Market.');
-    return json(res, 200, { versionCode: code, versionName: name, notes, apkUrl: `${base}/sromarket.apk`, size: Number(await getSetting('app_version_size', '0')) || null });
+  // بيانات النسخة بتتولد وقت البناء في public/app-version.json (مش مكتوبة بإيد)،
+  // فاللي بيتنشر هو نفسه اللي التطبيق بيقراه.
+  if ((pathname === '/api/app/version' || pathname === '/app-version.json') && method === 'GET') {
+    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'sromarket.online').split(',')[0].trim()}`;
+    let info = null;
+    try {
+      info = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'public', 'app-version.json'), 'utf8'));
+    } catch (error) {
+      info = null;
+    }
+    if (!info) {
+      const code = Number(await getSetting('app_version_code', '1'));
+      const name = await getSetting('app_version_name', '1.0.0');
+      const notes = await getSetting('app_version_notes', 'أول إصدار من تطبيق Sro Market.');
+      info = { versionCode: code, versionName: name, notes, size: Number(await getSetting('app_version_size', '0')) || null };
+    }
+    const out = Object.assign({}, info, { apkUrl: `${base}/sromarket.apk` });
+    res.setHeader('cache-control', 'no-store');
+    return json(res, 200, out);
   }
 
   if (pathname === '/api/market/stats' && method === 'GET') {
