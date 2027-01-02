@@ -342,6 +342,47 @@ async function initDb() {
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_phone_key ON users (lower(phone)) WHERE phone IS NOT NULL');
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email)) WHERE email IS NOT NULL');
   await run('UPDATE offers SET remaining = amount WHERE remaining IS NULL');
+
+  // ===== حجز الكمية، بيانات استلام الفلوس، تأكيد التحويل، الدعوات، 2FA =====
+  await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS reserved INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS pay_method TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS pay_to TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_at TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS ref_code TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by INTEGER');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_on INTEGER NOT NULL DEFAULT 0');
+  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_ref_code_key ON users (lower(ref_code)) WHERE ref_code IS NOT NULL');
+  await pool.query(`CREATE TABLE IF NOT EXISTS order_transfers (
+    id SERIAL PRIMARY KEY,
+    order_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    amount NUMERIC(14,2) NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'EGP',
+    dest TEXT,
+    reference TEXT,
+    paid_at TEXT,
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'submitted',
+    decided_by INTEGER,
+    decided_at TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS order_transfers_order_idx ON order_transfers (order_id, id)');
+  await pool.query(`CREATE TABLE IF NOT EXISTS nudges (
+    ref TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (ref, kind)
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS login_challenges (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`);
+  await run('UPDATE orders SET status_at = COALESCE(status_at, created_at)');
   const fee = await one("SELECT value FROM settings WHERE key = 'fee_pct'");
   if (!fee) await run("INSERT INTO settings(key, value) VALUES('fee_pct', '5')");
 }
@@ -845,6 +886,152 @@ async function notifyMiddles(kind, body, exceptId, ref) {
   }
 }
 
+// ===== بيانات استلام الفلوس: أرقام فودافون كاش ومعرف بينانس =====
+// بتتقرا من جدول الإعدادات عشان المسؤول يغيّرها من غير نشر كود جديد.
+const DEFAULT_CASH_NUMBERS = ['01557679289', '01282998219'];
+const DEFAULT_BINANCE_ID = '574816993';
+let PAY = { cash: DEFAULT_CASH_NUMBERS.slice(), binance: DEFAULT_BINANCE_ID };
+
+function parseCashList(raw) {
+  return String(raw || '')
+    .split(/[,\n;|]+/)
+    .map((v) => String(v).replace(/[^\d]/g, ''))
+    .filter((v) => v.length >= 8 && v.length <= 20)
+    .slice(0, 6);
+}
+
+async function loadPaySettings() {
+  const cash = parseCashList(await getSetting('pay_cash', DEFAULT_CASH_NUMBERS.join(',')));
+  const binance = String((await getSetting('pay_binance', DEFAULT_BINANCE_ID)) || '').replace(/[^\d]/g, '');
+  PAY = {
+    cash: cash.length ? cash : DEFAULT_CASH_NUMBERS.slice(),
+    binance: binance || DEFAULT_BINANCE_ID,
+  };
+  return PAY;
+}
+
+// الوسيط اللي عليه أقل عدد أوردرات مفتوحة، عشان الأوردرات تتوزع لو فيه أكتر من وسيط.
+async function pickMiddle() {
+  const rows = await prep(`SELECT u.id, u.name,
+      (SELECT COUNT(*) FROM orders o WHERE o.middle_id = u.id AND o.status NOT IN ('done','canceled')) AS open_orders
+    FROM users u WHERE u.role = 'middle' AND u.deleted_at IS NULL
+    ORDER BY open_orders ASC, u.id ASC LIMIT 1`).all();
+  return rows[0] || null;
+}
+
+function makeRefCode(name, id) {
+  const base = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
+  return `${base || 'player'}${id}`;
+}
+
+// ===== 2FA (TOTP) — من غير أي مكتبة خارجية =====
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function b32encode(buf) {
+  let bits = 0; let value = 0; let out = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte; bits += 8;
+    while (bits >= 5) { out += B32[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += B32[(value << (5 - bits)) & 31];
+  return out;
+}
+function b32decode(str) {
+  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0; let value = 0; const out = [];
+  for (const ch of clean) {
+    const idx = B32.indexOf(ch);
+    if (idx < 0) continue;
+    value = (value << 5) | idx; bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+function totpAt(secret, counter) {
+  const key = b32decode(secret);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  buf.writeUInt32BE(counter % 0x100000000, 4);
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
+  return String(code % 1000000).padStart(6, '0');
+}
+function totpVerify(secret, code) {
+  const clean = String(code || '').replace(/[^\d]/g, '');
+  if (clean.length !== 6 || !secret) return false;
+  const step = Math.floor(Date.now() / 30000);
+  for (const d of [-1, 0, 1]) {
+    if (totpAt(secret, step + d) === clean) return true;
+  }
+  return false;
+}
+
+function transferView(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    amount: Number(row.amount),
+    currency: row.currency,
+    dest: row.dest || null,
+    reference: row.reference || null,
+    paidAt: row.paid_at || null,
+    note: row.note || null,
+    status: row.status,
+    createdAt: row.created_at,
+    decidedAt: row.decided_at || null,
+  };
+}
+
+// ===== تنبيه الأوردرات الواقفة: بنبّه اللي عليه الدور، مرة كل 8 ساعات =====
+const NUDGE_COOLDOWN_MS = 8 * 60 * 60 * 1000;
+
+async function shouldNudge(ref, kind) {
+  const row = await prep('SELECT created_at FROM nudges WHERE ref = ? AND kind = ?').get(ref, kind);
+  const stamp = row ? new Date(row.created_at).getTime() : 0;
+  if (stamp && Date.now() - stamp < NUDGE_COOLDOWN_MS) return false;
+  await prep('INSERT INTO nudges(ref, kind, created_at) VALUES(?,?,?) ON CONFLICT(ref, kind) DO UPDATE SET created_at = excluded.created_at')
+    .run(ref, kind, now());
+  return true;
+}
+
+async function nudgeStalled() {
+  const sixHoursAgo = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
+  const tenHoursAgo = new Date(Date.now() - 10 * 3600 * 1000).toISOString();
+
+  const staleRequests = await prep(`SELECT r.id, r.amount, r.owner_id, o.server, o.item
+    FROM order_requests r JOIN offers o ON o.id = r.offer_id
+    WHERE r.status = 'pending' AND r.created_at < ? ORDER BY r.id LIMIT 50`).all(sixHoursAgo);
+  for (const r of staleRequests) {
+    if (!(await shouldNudge(`request:${r.id}`, 'order_request'))) continue;
+    await addNotice(r.owner_id, 'order_request',
+      `طلب لسه مستني موافقتك: ${qtyText(r.item, r.amount)} على ${r.server}. لو مش هتوافق ارفضه عشان الكمية ترجع للسوق.`,
+      `request:${r.id}`);
+  }
+
+  const staleOrders = await prep(`SELECT o.*, s.name AS seller_name, b.name AS buyer_name
+    FROM orders o JOIN users s ON s.id = o.seller_id JOIN users b ON b.id = o.buyer_id
+    WHERE o.status NOT IN ('done','canceled') AND COALESCE(o.status_at, o.created_at) < ? ORDER BY o.id LIMIT 50`).all(tenHoursAgo);
+  for (const o of staleOrders) {
+    if (!(await shouldNudge(`order:${o.id}`, 'order_status'))) continue;
+    const where = o.status === 'requested' ? 'مستني الوسيط يحجز السلك'
+      : o.status === 'silk' ? 'مستني المشتري يحوّل الفلوس والوسيط يأكدها'
+        : o.status === 'paid' ? 'مستني تسليم السلك للمشتري'
+          : o.status === 'disputed' ? 'واقف على نزاع' : 'واقف';
+    if (o.status === 'silk') {
+      await addNotice(o.buyer_id, 'order_status',
+        `أوردر ${o.code} واقف من أكتر من 10 ساعات: ${where}. حوّل ${moneyText(o.price, o.currency || 'EGP')} وسجّل التحويل من صفحة الأوردر.`,
+        `order:${o.id}`);
+      await addNotice(o.middle_id, 'order_status', `أوردر ${o.code} ${where} (${o.seller_name} / ${o.buyer_name}).`, `order:${o.id}`);
+    } else if (o.status === 'paid') {
+      await addNotice(o.seller_id, 'order_status',
+        `فلوس أوردر ${o.code} اتأكدت، والدور على تسليم السلك. الوسيط مستنيك.`, `order:${o.id}`);
+      await addNotice(o.middle_id, 'order_status', `أوردر ${o.code} ${where} (${o.seller_name} / ${o.buyer_name}).`, `order:${o.id}`);
+    } else {
+      await addNotice(o.middle_id, 'order_status', `أوردر ${o.code} ${where} (${o.seller_name} / ${o.buyer_name}).`, `order:${o.id}`);
+    }
+  }
+}
+
 function offerView(row, viewer) {
   const canSeeContact = !!viewer && (viewer.role === 'middle' || row.user_id === viewer.id);
   return {
@@ -868,7 +1055,8 @@ function offerView(row, viewer) {
       ? { vodafone: row.vodafone || null, binance: row.binance || null }
       : null,
     payoutHidden: !canSeeContact && !!(row.vodafone || row.binance),
-    remaining: row.remaining == null ? row.amount : row.remaining,
+    remaining: Math.max(0, (row.remaining == null ? row.amount : row.remaining) - Number(row.reserved || 0)),
+    reserved: Number(row.reserved || 0),
     paused: Number(row.paused || 0) === 1,
     unitPrice: row.unit_price == null ? Math.round((row.price / row.amount) * 1000) : row.unit_price,
     unitPriceUsd: row.unit_price_usd == null ? null : Number(row.unit_price_usd),
@@ -898,6 +1086,15 @@ function orderView(row, viewer) {
     payments: row.payments ? String(row.payments).split(',').filter(Boolean) : [],
     currency: row.currency || 'EGP',
     method: row.method || null,
+    statusAt: row.status_at || row.created_at,
+    payTo: (seesPayout || (viewer && viewer.id === row.buyer_id))
+      ? {
+        method: row.pay_method || row.method || 'vodafone',
+        binance: PAY.binance,
+        cash: PAY.cash,
+        chosen: row.pay_to || null,
+      }
+      : null,
     payout: seesPayout && (row.vodafone || row.binance)
       ? { vodafone: row.vodafone || null, binance: row.binance || null }
       : null,
@@ -1151,6 +1348,108 @@ async function handleApi(req, res, pathname) {
     return json(res, 410, { error: 'المحفظة اتشالت من التطبيق. الدفع بقى بره التطبيق بس.', walletRemoved: true });
   }
 
+  // ===== لينك الدعوة =====
+  if (pathname === '/api/referral' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const row = await prep('SELECT id, name, ref_code FROM users WHERE id = ?').get(user.id);
+    let code = row ? row.ref_code : null;
+    if (!code) {
+      code = makeRefCode(user.name, user.id);
+      const clash = await prep('SELECT 1 FROM users WHERE lower(ref_code) = lower(?)').get(code);
+      if (clash) code = `${code}${crypto.randomInt(100, 999)}`;
+      await prep('UPDATE users SET ref_code = ? WHERE id = ?').run(code, user.id);
+    }
+    const count = Number((await prep('SELECT COUNT(*) AS n FROM users WHERE referred_by = ? AND deleted_at IS NULL').get(user.id)).n);
+    return json(res, 200, { code, link: `${publicBase(req)}/?ref=${encodeURIComponent(code)}`, count });
+  }
+
+  // ===== تاريخ أسعار السيرفر =====
+  if (pathname === '/api/prices' && method === 'GET') {
+    const q = new URL(req.url, 'http://local');
+    const serverName = String(q.searchParams.get('server') || '').slice(0, 40);
+    const priceItem = q.searchParams.get('item') === 'gold' ? 'gold' : 'silk';
+    const params = [priceItem];
+    let where = "status = 'done' AND item = ?";
+    if (serverName) { where += ' AND server = ?'; params.push(serverName); }
+    const days = await prep(`SELECT left(COALESCE(status_at, created_at), 10) AS day, COUNT(*) AS n,
+        AVG(CASE WHEN currency = 'EGP' THEN price * 1000.0 / NULLIF(amount, 0) END) AS avg_egp,
+        AVG(CASE WHEN currency = 'USD' THEN price * 1000.0 / NULLIF(amount, 0) END) AS avg_usd
+      FROM orders WHERE ${where} GROUP BY 1 ORDER BY 1 DESC LIMIT 14`).all(...params);
+    const bparams = [priceItem];
+    let bwhere = 'item = ? AND (COALESCE(remaining, amount) - COALESCE(reserved, 0)) > 0';
+    if (serverName) { bwhere += ' AND server = ?'; bparams.push(serverName); }
+    const best = await prep(`SELECT MIN(NULLIF(unit_price, 0)) AS egp, MIN(NULLIF(unit_price_usd, 0)) AS usd, COUNT(*) AS n
+      FROM offers WHERE ${bwhere}`).get(...bparams);
+    return json(res, 200, {
+      server: serverName,
+      item: priceItem,
+      best: {
+        egp: best && best.egp ? Number(best.egp) : null,
+        usd: best && best.usd ? Number(best.usd) : null,
+        ads: Number(best ? best.n : 0),
+      },
+      days: days.slice().reverse().map((d) => ({
+        day: d.day,
+        deals: Number(d.n),
+        avgEgp: d.avg_egp ? Math.round(Number(d.avg_egp)) : null,
+        avgUsd: d.avg_usd ? Math.round(Number(d.avg_usd) * 100) / 100 : null,
+      })),
+    });
+  }
+
+  // ===== 2FA على الحساب =====
+  if (pathname === '/api/2fa/setup' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const secret = b32encode(crypto.randomBytes(20));
+    await prep('UPDATE users SET totp_secret = ?, totp_on = 0 WHERE id = ?').run(secret, user.id);
+    const label = encodeURIComponent(`Sro Market:${user.name}`);
+    return json(res, 200, {
+      secret,
+      uri: `otpauth://totp/${label}?secret=${secret}&issuer=Sro%20Market&digits=6&period=30`,
+    });
+  }
+
+  if (pathname === '/api/2fa/enable' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const row = await prep('SELECT totp_secret FROM users WHERE id = ?').get(user.id);
+    if (!row || !row.totp_secret) return json(res, 400, { error: 'ابدأ إعداد الـ2FA الأول.' });
+    if (!totpVerify(row.totp_secret, body.code)) return json(res, 400, { error: 'الكود غلط. اتأكد من الساعة في موبايلك وجرب تاني.' });
+    await prep('UPDATE users SET totp_on = 1 WHERE id = ?').run(user.id);
+    return json(res, 200, { ok: true, totpOn: true });
+  }
+
+  if (pathname === '/api/2fa/disable' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const row = await prep('SELECT pass_hash, totp_on FROM users WHERE id = ?').get(user.id);
+    if (!row || !checkPassword(String(body.password || ''), row.pass_hash)) return json(res, 400, { error: 'الباسورد غلط.' });
+    await prep('UPDATE users SET totp_on = 0, totp_secret = NULL WHERE id = ?').run(user.id);
+    return json(res, 200, { ok: true, totpOn: false });
+  }
+
+  // ===== بيانات استلام الفلوس (للمسؤول) =====
+  if (pathname === '/api/admin/payments' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'ده إعداد المسؤول بس.' });
+    return json(res, 200, { cash: PAY.cash, binance: PAY.binance });
+  }
+
+  if (pathname === '/api/admin/payments' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'ده إعداد المسؤول بس.' });
+    const body = await readBody(req);
+    const raw = Array.isArray(body.cash) ? body.cash.join(',') : String(body.cash || '');
+    const cash = parseCashList(raw);
+    if (!cash.length) return json(res, 400, { error: 'اكتب رقم فودافون كاش واحد على الأقل.' });
+    const binance = String(body.binance == null ? PAY.binance : body.binance).replace(/[^\d]/g, '');
+    if (binance && binance.length < 5) return json(res, 400, { error: 'معرف بينانس لازم يكون أرقام.' });
+    await setSetting('pay_cash', cash.join(','));
+    if (binance) await setSetting('pay_binance', binance);
+    await loadPaySettings();
+    return json(res, 200, { cash: PAY.cash, binance: PAY.binance });
+  }
+
   if (pathname === '/api/me' && method === 'GET') {
     const notices = user
       ? await prep('SELECT id, kind, body, ref, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
@@ -1158,6 +1457,7 @@ async function handleApi(req, res, pathname) {
     return json(res, 200, {
       user,
       feePct: Number(await getSetting('fee_pct', '5')),
+      totpOn: !!(user && Number(user.totp_on) === 1),
       notices: notices.map((n) => ({ id: n.id, kind: n.kind, body: n.body, ref: n.ref || null, createdAt: n.created_at, readAt: n.read_at })),
     });
   }
@@ -1325,6 +1625,10 @@ async function handleApi(req, res, pathname) {
       googleClientId: await googleClientId(),
       emailSignup: !!(await mailerConfig()),
       usdEgp: Number(await getSetting('usd_egp', '50')),
+      middle: await (async () => {
+        const m = await pickMiddle();
+        return m ? { id: m.id, name: m.name } : null;
+      })(),
     });
   }
 
@@ -1404,6 +1708,16 @@ async function handleApi(req, res, pathname) {
       user = await prep('SELECT * FROM users WHERE id = ?').get(info.rows[0].id);
     } else {
       await prep('UPDATE users SET pass_hash = ?, agreed_at = ? WHERE id = ?').run(hashPassword(password), now(), user.id);
+    }
+
+    // لينك الدعوة: لو جاي من حد، بنسجل مين دعاه.
+    const refCode = String(body.ref || '').trim().slice(0, 30);
+    if (refCode) {
+      const inviter = await prep('SELECT id FROM users WHERE lower(ref_code) = lower(?)').get(refCode);
+      if (inviter && inviter.id !== user.id) await prep('UPDATE users SET referred_by = ? WHERE id = ?').run(inviter.id, user.id);
+    }
+    if (!user.ref_code) {
+      await prep('UPDATE users SET ref_code = ? WHERE id = ?').run(makeRefCode(user.name, user.id), user.id);
     }
 
     // التسجيل مبيعملش جلسة: الحساب مش بيدخل غير بعد تأكيد الإيميل.
@@ -1537,6 +1851,29 @@ async function handleApi(req, res, pathname) {
         email: row.email,
       });
     }
+    if (Number(row.totp_on) === 1 && row.totp_secret) {
+      const challenge = crypto.randomBytes(24).toString('hex');
+      const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      await prep('INSERT INTO login_challenges(token, user_id, expires_at, used, created_at) VALUES(?,?,?,0,?)')
+        .run(challenge, row.id, expires, now());
+      return json(res, 200, { need2fa: true, challenge });
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
+    setSessionCookie(res, token);
+    return json(res, 200, { user: { id: row.id, name: row.name, role: row.role, perm: permOf(row) } });
+  }
+
+  if (pathname === '/api/login/2fa' && method === 'POST') {
+    const body = await readBody(req);
+    const ch = await prep('SELECT * FROM login_challenges WHERE token = ?').get(String(body.challenge || ''));
+    if (!ch || Number(ch.used) === 1) return json(res, 400, { error: 'الجلسة انتهت. سجل دخول تاني.' });
+    if (new Date(ch.expires_at).getTime() < Date.now()) return json(res, 400, { error: 'الكود انتهت مدته. سجل دخول تاني.' });
+    const row = await prep('SELECT * FROM users WHERE id = ?').get(ch.user_id);
+    if (!row || !row.totp_secret || !totpVerify(row.totp_secret, body.code)) {
+      return json(res, 401, { error: 'الكود غلط. جرّب الكود اللي في تطبيق المصادقة دلوقتي.' });
+    }
+    await prep('UPDATE login_challenges SET used = 1 WHERE token = ?').run(ch.token);
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
@@ -1898,6 +2235,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
     if (requestMatch[2] === 'reject') {
       await prep("UPDATE order_requests SET status = 'rejected' WHERE id = ?").run(request.id);
+      await prep('UPDATE offers SET reserved = GREATEST(0, COALESCE(reserved,0) - ?) WHERE id = ?').run(request.amount, request.offer_id);
       // صاحب الطلب لازم يعرف إنه اترفض، وإلا الطلب بيختفي من غير أي تفسير.
       const reqOffer = await prep('SELECT server, item, amount FROM offers WHERE id = ?').get(request.offer_id);
       await addNotice(request.requester_id, 'order_rejected',
@@ -1908,10 +2246,12 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
     const offer = await prep('SELECT * FROM offers WHERE id = ?').get(request.offer_id);
     if (!offer) return json(res, 404, { error: 'الإعلان مش موجود.' });
-    const middle = await prep("SELECT id, name FROM users WHERE role = 'middle' ORDER BY id LIMIT 1").get();
+    const middle = await pickMiddle();
     if (!middle) return json(res, 400, { error: 'مفيش وسيط مسجل في التطبيق لسه.' });
     if (middle.id === offer.user_id || middle.id === request.requester_id) return json(res, 400, { error: 'الوسيط مش ينفع يكون طرف في الأوردر.' });
-    const available = offer.remaining == null ? offer.amount : offer.remaining;
+    const storedRemaining = offer.remaining == null ? offer.amount : offer.remaining;
+    // حجز الطلب ده محسوب جوه reserved، فبنرجّعه للحساب هنا
+    const available = Math.max(0, storedRemaining - Number(offer.reserved || 0) + Number(request.amount || 0));
     if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
     if (request.amount > available) return json(res, 400, { error: `المتاح ${qtyText(offer.item, available)} بس.` });
     const reqCurrency = request.currency || 'EGP';
@@ -1923,7 +2263,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const buyerId = offer.kind === 'sell' ? request.requester_id : offer.user_id;
     let code = makeCode();
     while (await prep('SELECT 1 FROM orders WHERE code = ?').get(code)) code = makeCode();
-    await prep('UPDATE offers SET remaining = ? WHERE id = ?').run(available - request.amount, offer.id);
+    await prep('UPDATE offers SET remaining = ?, reserved = GREATEST(0, COALESCE(reserved,0) - ?) WHERE id = ?').run(available - request.amount, request.amount, offer.id);
     const info = await prep(`INSERT INTO orders(code, offer_id, kind, item, server, amount, price, fee_pct, seller_id, buyer_id, middle_id, status, created_at, payments, vodafone, binance, currency, method, from_wallet)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
       .run(code, offer.id, offer.kind, itemOf(offer.item), offer.server, request.amount, dealPrice, Number(await getSetting('fee_pct', '5')), sellerId, buyerId, middle.id, 'requested', now(), reqMethod, offer.vodafone || null, offer.binance || null, reqCurrency, reqMethod, Number(request.from_wallet || 0));
@@ -1975,7 +2315,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (user.role === 'middle') return json(res, 400, { error: 'الوسيط مش بيفتح أوردرات، هو بيقف في النص.' });
     const offerOwner = await prep('SELECT role FROM users WHERE id = ?').get(offer.user_id);
     if (offerOwner && offerOwner.role === 'middle') return json(res, 400, { error: 'الإعلان ده لصاحب الوساطة نفسه، مش بينفع عليه أوردر.' });
-    const available = offer.remaining == null ? offer.amount : offer.remaining;
+    const available = Math.max(0, (offer.remaining == null ? offer.amount : offer.remaining) - Number(offer.reserved || 0));
     if (available <= 0) return json(res, 400, { error: 'الإعلان خلص، مفيش كمية متاحة.' });
     const wanted = body.amount == null || body.amount === '' ? available : Math.round(Number(body.amount));
     const oItem = itemOf(offer.item);
@@ -1996,8 +2336,18 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const duplicate = await prep("SELECT id FROM order_requests WHERE offer_id = ? AND requester_id = ? AND status = 'pending'").get(offer.id, user.id);
     if (duplicate) return json(res, 400, { error: 'عندك طلب مستني موافقة صاحب الإعلان بالفعل.' });
     const fromWallet = 0;
-    const info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency, from_wallet, item) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
-      .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency, fromWallet, oItem);
+    // حجز الكمية قبل إنشاء الطلب: تحديث شرطي واحد، فمستحيل اتنين يحجزوا نفس السلك.
+    const hold = await prep('UPDATE offers SET reserved = COALESCE(reserved,0) + ? WHERE id = ? AND (COALESCE(remaining, amount) - COALESCE(reserved,0)) >= ?')
+      .run(wanted, offer.id, wanted);
+    if (!hold || !hold.rowCount) return json(res, 400, { error: 'الكمية دي اتحجزت من حد تاني. جرّب كمية أقل أو إعلان تاني.' });
+    let info;
+    try {
+      info = await prep('INSERT INTO order_requests(offer_id, owner_id, requester_id, amount, price, status, created_at, currency, from_wallet, item) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
+        .run(offer.id, offer.user_id, user.id, wanted, dealPrice, 'pending', now(), currency, fromWallet, oItem);
+    } catch (error) {
+      await prep('UPDATE offers SET reserved = GREATEST(0, COALESCE(reserved,0) - ?) WHERE id = ?').run(wanted, offer.id);
+      throw error;
+    }
     const reqBody = `طلب جديد على إعلانك: ${user.name} عايز ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. افتح «أوردراتي» توافق أو ترفض.`;
     const reqRef = `request:${info.rows[0].id}`;
     await addNotice(offer.user_id, 'order_request', reqBody, reqRef);
@@ -2021,11 +2371,67 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (row.middle_id === user.id && !row.middle_seen) await prep('UPDATE orders SET middle_seen = 1 WHERE id = ?').run(row.id);
     const rates = await prep('SELECT rater_id, ratee_id, stars, comment, created_at FROM ratings WHERE order_id = ?').all(row.id);
     const dispute = await prep("SELECT id, reason, details, status, previous_status, created_at FROM disputes WHERE order_id = ? AND status = 'open' ORDER BY id DESC").get(row.id);
+    const transfers = await prep('SELECT * FROM order_transfers WHERE order_id = ? ORDER BY id DESC LIMIT 10').all(row.id);
+    const orderOut = orderView(row, user);
+    orderOut.transfer = transfers.length ? transferView(transfers[0]) : null;
+    orderOut.transfers = transfers.map(transferView);
     return json(res, 200, {
-      order: orderView(row, user),
+      order: orderOut,
+      transfer: orderOut.transfer,
+      transfers: orderOut.transfers,
       ratings: rates.map((r) => ({ raterId: r.rater_id, rateeId: r.ratee_id, stars: Number(r.stars), comment: r.comment || '', createdAt: r.created_at })),
       dispute: dispute ? { id: dispute.id, reason: dispute.reason, details: dispute.details || '', previousStatus: dispute.previous_status, createdAt: dispute.created_at } : null,
     });
+  }
+
+  // ===== تأكيد التحويل: المشتري بيسجل المبلغ والمرجع والوقت، والوسيط بيأكده =====
+  const transferMatch = pathname.match(/^\/api\/orders\/(\d+)\/transfer$/);
+  if (transferMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const row = await prep('SELECT * FROM orders WHERE id = ?').get(Number(transferMatch[1]));
+    if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
+    if (row.buyer_id !== user.id) return json(res, 403, { error: 'تأكيد التحويل من المشتري بس.' });
+    if (row.status === 'done' || row.status === 'canceled') return json(res, 400, { error: 'الأوردر ده اتقفل خلاص.' });
+    const body = await readBody(req);
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount <= 0) return json(res, 400, { error: 'اكتب المبلغ اللي حوّلته.' });
+    if (amount < Number(row.price) * 0.5) return json(res, 400, { error: `المبلغ أقل من قيمة الأوردر (${moneyText(row.price, row.currency || 'EGP')}).` });
+    const reference = String(body.reference || '').trim().slice(0, 60);
+    if (reference.length < 3) return json(res, 400, { error: 'اكتب رقم العملية أو آخر 4 أرقام من التحويل.' });
+    const dest = String(body.dest || '').trim().slice(0, 40);
+    const paidAt = String(body.paidAt || '').trim().slice(0, 40) || now();
+    const note = String(body.note || '').trim().slice(0, 300);
+    const info = await prep(`INSERT INTO order_transfers(order_id, user_id, amount, currency, dest, reference, paid_at, note, status, created_at)
+      VALUES(?,?,?,?,?,?,?,?,'submitted',?) RETURNING id`)
+      .run(row.id, user.id, amount, row.currency || 'EGP', dest || null, reference, paidAt, note || null, now());
+    await prep('UPDATE orders SET pay_to = ? WHERE id = ?').run(dest || null, row.id);
+    await notifyMiddles('middle', `تحويل مسجل على أوردر ${row.code}: ${moneyText(amount, row.currency || 'EGP')} — مرجع ${reference}. راجعه وأكد إن الفلوس وصلت.`, user.id, `order:${row.id}`);
+    await addNotice(row.buyer_id, 'order_status', `تحويلك على أوردر ${row.code} اتسجل. مستني الوسيط يأكد إن الفلوس وصلت.`, `order:${row.id}`);
+    const tr = await prep('SELECT * FROM order_transfers WHERE id = ?').get(info.rows[0].id);
+    return json(res, 200, { ok: true, transfer: transferView(tr) });
+  }
+
+  const transferDecideMatch = pathname.match(/^\/api\/orders\/(\d+)\/transfer\/(\d+)$/);
+  if (transferDecideMatch && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    if (user.role !== 'middle') return json(res, 403, { error: 'تأكيد التحويل للوسيط بس.' });
+    const body = await readBody(req);
+    const decision = body.decision === 'rejected' ? 'rejected' : 'confirmed';
+    const row = await prep('SELECT * FROM orders WHERE id = ?').get(Number(transferDecideMatch[1]));
+    const tr = await prep('SELECT * FROM order_transfers WHERE id = ? AND order_id = ?').get(Number(transferDecideMatch[2]), Number(transferDecideMatch[1]));
+    if (!row || !tr) return json(res, 404, { error: 'التحويل مش موجود.' });
+    if (tr.status !== 'submitted') return json(res, 400, { error: 'التحويل ده اتقرر خلاص.' });
+    await prep('UPDATE order_transfers SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(decision, user.id, now(), tr.id);
+    if (decision === 'confirmed' && row.status === 'silk') {
+      await prep("UPDATE orders SET status = 'paid', status_at = ? WHERE id = ?").run(now(), row.id);
+      await addNotice(row.seller_id, 'order_status', `فلوس أوردر ${row.code} اتأكدت عند الوسيط. جهّز تسليم السلك.`, `order:${row.id}`);
+    }
+    await addNotice(row.buyer_id, decision === 'confirmed' ? 'order_status' : 'order_status',
+      decision === 'confirmed'
+        ? `تحويلك على أوردر ${row.code} اتأكد. الأوردر ماشي في خطواته.`
+        : `تحويلك على أوردر ${row.code} اترفض. راجع المبلغ أو المرجع وابعته تاني.`,
+      `order:${row.id}`);
+    return json(res, 200, { ok: true, status: decision });
   }
 
   const rateMatch = pathname.match(/^\/api\/orders\/(\d+)\/rate$/);
@@ -2189,7 +2595,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
           await client.query('UPDATE orders SET wallet_funded = 0 WHERE id = $1', [o.id]);
           out = { refunded: true };
         }
-        await client.query('UPDATE orders SET status = $1, done_at = $2 WHERE id = $3', [target, target === 'done' ? now() : o.done_at, o.id]);
+        await client.query('UPDATE orders SET status = $1, done_at = $2, status_at = $4 WHERE id = $3', [target, target === 'done' ? now() : o.done_at, o.id, now()]);
         if (target === 'canceled') {
           await client.query('UPDATE offers SET remaining = LEAST(amount, COALESCE(remaining, amount) + $1) WHERE id = $2', [o.amount, o.offer_id]);
         }
@@ -3648,6 +4054,7 @@ async function servePublicPage(req, res, pathname) {
     const offers = await prep('SELECT * FROM offers WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(owner.id);
     const deals = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE seller_id = ? AND status = 'done'").get(owner.id)).n);
     const buys = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE buyer_id = ? AND status = 'done'").get(owner.id)).n);
+    const middled = Number((await prep("SELECT COUNT(*) AS n FROM orders WHERE middle_id = ? AND status = 'done'").get(owner.id)).n);
     const rateRow = await prep('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM ratings WHERE ratee_id = ?').get(owner.id);
     const rateCount = Number(rateRow.n || 0);
     const rateAvg = rateRow.avg == null ? null : Math.round(Number(rateRow.avg) * 10) / 10;
@@ -3663,13 +4070,14 @@ async function servePublicPage(req, res, pathname) {
       }).join('')
       : '<div class="empty">مفيش إعلانات شغالة دلوقتي.</div>';
     const title = `${owner.name} · Sro Market`;
-    const description = `${deals} صفقة بيع و${buys} صفقة شراء مكتملة على Sro Market.`;
+    const description = `${deals} صفقة بيع و${buys} صفقة شراء${middled ? ` و${middled} صفقة وسّطها` : ''} مكتملة على Sro Market.`;
     const body = `<div class="card">
       <h1>${escHtml(owner.name)}</h1>
       <p class="meta">عضو من <bdi>${escHtml(since)}</bdi>${owner.role === 'middle' ? ' · وسيط مسؤول' : ''}</p>
       ${rateCount ? `<div class="row"><span>التقييم</span><b><bdi>${rateAvg}</bdi> / 5 <i style="font-style:normal;color:var(--ink-2);font-size:12px">· من <bdi>${rateCount}</bdi></i></b></div>` : ''}
       <div class="row"><span>صفقات باعها وخلصت</span><b><bdi>${deals}</bdi></b></div>
       <div class="row"><span>صفقات اشترى فيها وخلصت</span><b><bdi>${buys}</bdi></b></div>
+      ${middled ? `<div class="row"><span>صفقات وسّطها وخلصت</span><b><bdi>${middled}</bdi></b></div>` : ''}
       <a class="cta" href="/">افتح السوق</a>
       <div style="margin-top:8px">${copyBtn}</div>
     </div>
@@ -3891,7 +4299,14 @@ const server = http.createServer(async (req, res) => {
 
 initDb()
   .then(() => initPush().catch((error) => console.error('push init failed', String(error && error.message))))
+  .then(() => loadPaySettings().catch((error) => console.error('pay settings failed', String(error && error.message))))
   .then(() => {
+    setInterval(() => {
+      nudgeStalled().catch((error) => console.error('nudge failed', String(error && error.message)));
+    }, 15 * 60 * 1000);
+    setTimeout(() => {
+      nudgeStalled().catch((error) => console.error('nudge failed', String(error && error.message)));
+    }, 60 * 1000);
     server.listen(PORT, () => {
       console.log(`escrow app on http://localhost:${PORT}`);
     });
