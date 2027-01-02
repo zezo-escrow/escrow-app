@@ -1000,6 +1000,9 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   transition: opacity .4s ease;
 }
 .splash.out { opacity: 0; pointer-events: none; }
+/* شبكة أمان: الشاشة بتتشال لوحدها حتى لو الجافاسكريبت مشتغلش */
+@keyframes splashAutoHide { to { opacity: 0; visibility: hidden; } }
+.splash { animation: splashAutoHide .3s linear 2.2s forwards; }
 .splash-logo { width: 104px; height: 104px; border-radius: 24px; display: block; }
 .splash-slogan {
   margin: 0; max-width: 280px; text-align: center;
