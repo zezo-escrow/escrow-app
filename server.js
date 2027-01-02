@@ -352,6 +352,7 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by INTEGER');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_on INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending TEXT');
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_ref_code_key ON users (lower(ref_code)) WHERE ref_code IS NOT NULL');
   await pool.query(`CREATE TABLE IF NOT EXISTS order_transfers (
     id SERIAL PRIMARY KEY,
@@ -1453,7 +1454,9 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/2fa/setup' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const secret = b32encode(crypto.randomBytes(20));
-    await prep('UPDATE users SET totp_secret = ?, totp_on = 0 WHERE id = ?').run(secret, user.id);
+    // المفتاح الجديد بيتحفظ كـ«معلّق» لحد ما الكود يتأكد. ممنوع أي إعداد جديد يقفل
+    // تحقق شغال بالفعل: كان ده بيطفي الحماية لمجرد إن حد دوس «شغّل التحقق» تاني.
+    await prep('UPDATE users SET totp_pending = ? WHERE id = ?').run(secret, user.id);
     const label = encodeURIComponent(`Sro Market:${user.name}`);
     return json(res, 200, {
       secret,
@@ -1464,10 +1467,11 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/2fa/enable' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
     const body = await readBody(req);
-    const row = await prep('SELECT totp_secret FROM users WHERE id = ?').get(user.id);
-    if (!row || !row.totp_secret) return json(res, 400, { error: 'ابدأ إعداد الـ2FA الأول.' });
-    if (!totpVerify(row.totp_secret, body.code)) return json(res, 400, { error: 'الكود غلط. اتأكد من الساعة في موبايلك وجرب تاني.' });
-    await prep('UPDATE users SET totp_on = 1 WHERE id = ?').run(user.id);
+    const row = await prep('SELECT totp_secret, totp_pending FROM users WHERE id = ?').get(user.id);
+    const candidate = row && (row.totp_pending || row.totp_secret);
+    if (!candidate) return json(res, 400, { error: 'ابدأ إعداد الـ2FA الأول.' });
+    if (!totpVerify(candidate, body.code)) return json(res, 400, { error: 'الكود غلط. اتأكد من الساعة في موبايلك وجرب تاني.' });
+    await prep('UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_on = 1 WHERE id = ?').run(candidate, user.id);
     return json(res, 200, { ok: true, totpOn: true });
   }
 
@@ -1476,7 +1480,7 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const row = await prep('SELECT pass_hash, totp_on FROM users WHERE id = ?').get(user.id);
     if (!row || !checkPassword(String(body.password || ''), row.pass_hash)) return json(res, 400, { error: 'الباسورد غلط.' });
-    await prep('UPDATE users SET totp_on = 0, totp_secret = NULL WHERE id = ?').run(user.id);
+    await prep('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(user.id);
     await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(user.id);
     return json(res, 200, { ok: true, totpOn: false });
   }
@@ -2053,7 +2057,7 @@ async function handleApi(req, res, pathname) {
     // اللي ضاع منه الأبلكيشن يفضل مقفول بره حسابه. وبنبلغه على طول في التطبيق وعلى الإيميل.
     const had2fa = !!(owner && Number(owner.totp_on) === 1);
     if (had2fa) {
-      await prep('UPDATE users SET totp_on = 0, totp_secret = NULL WHERE id = ?').run(row.user_id);
+      await prep('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(row.user_id);
       await prep('DELETE FROM recovery_codes WHERE user_id = ?').run(row.user_id);
       await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(row.user_id);
       await addNotice(row.user_id, 'warn',
@@ -2088,6 +2092,10 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/logout' && method === 'POST') {
+    const bearer = String(req.headers.authorization || '');
+    if (bearer.toLowerCase().startsWith('bearer ')) {
+      await prep('DELETE FROM device_tokens WHERE token = ?').run(bearer.slice(7).trim());
+    }
     const token = parseCookies(req).sid;
     if (token) await prep('DELETE FROM sessions WHERE token = ?').run(token);
     clearSessionCookie(res);
