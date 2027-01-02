@@ -1328,15 +1328,15 @@ function settingsView() {
            <div class="actions"><button class="btn small" data-copy-text="${esc(state.twofa.secret)}">انسخ المفتاح</button></div>
            <div class="field"><label for="twofaCodeSet">الكود من التطبيق</label><input id="twofaCodeSet" inputmode="numeric" maxlength="6" dir="ltr" placeholder="000000" /></div>
            ${state.twofa.error ? `<p class="error">${esc(state.twofa.error)}</p>` : ''}
-           <div class="actions"><button class="btn primary" data-2fa-enable="1">فعّل التحقق</button><button class="btn ghost" data-2fa-cancel="1">إلغاء</button></div>`
+           <div class="actions"><button class="btn primary" data-twofa-enable="1">فعّل التحقق</button><button class="btn ghost" data-twofa-cancel="1">إلغاء</button></div>`
         : `<p class="info-note">${state.me?.totpOn ? 'التحقق بخطوتين شغال على حسابك: بعد الباسورد هيطلب منك كود من تطبيق المصادقة.' : 'التحقق بخطوتين بيحمي حسابك لو حد عرف الباسورد. محتاج تطبيق مصادقة على موبايلك.'}</p>
            ${state.twofa?.offForm
              ? `<div class="field"><label for="twofaPass">الباسورد عشان تأكد الإقفال</label><input id="twofaPass" type="password" autocomplete="current-password" /></div>
                 ${state.twofa.error ? `<p class="error">${esc(state.twofa.error)}</p>` : ''}
-                <div class="actions"><button class="btn ghost" data-2fa-disable="1">اقفل التحقق</button></div>`
+                <div class="actions"><button class="btn ghost" data-twofa-disable="1">اقفل التحقق</button></div>`
              : `<div class="actions">${state.me?.totpOn
-                 ? '<button class="btn ghost" data-2fa-off-form="1">اقفل التحقق بخطوتين</button>'
-                 : '<button class="btn primary" data-2fa-start="1">شغّل التحقق بخطوتين</button>'}</div>`}`}
+                 ? '<button class="btn ghost" data-twofa-off-form="1">اقفل التحقق بخطوتين</button>'
+                 : '<button class="btn primary" data-twofa-start="1">شغّل التحقق بخطوتين</button>'}</div>`}`}
     </section>
     ${notifySettingsSection()}
     <section class="info-card">
@@ -5019,7 +5019,7 @@ async function sendTransferForm() {
 }
 
 document.addEventListener('click', async (event) => {
-  const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-2fa-start],[data-2fa-cancel],[data-2fa-enable],[data-2fa-off-form],[data-2fa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa],[data-make-middle]');
+  const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-twofa-start],[data-twofa-cancel],[data-twofa-enable],[data-twofa-off-form],[data-twofa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa],[data-make-middle]');
   if (!el) return;
   event.preventDefault();
   const d = el.dataset;
