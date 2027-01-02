@@ -2760,8 +2760,8 @@ function proofRow() {
   const mins = Number(pub.avgMinutes || 0);
   const cells = [];
   if (done > 0) cells.push(`<div class="hero-stat"><b>${done.toLocaleString('en-US')}</b><span>صفقة تمت</span></div>`);
-  if (silk > 0) cells.push(`<div class="hero-stat"><b>${qtyShort(silk)}</b><span>سلك اتوسّط</span></div>`);
-  if (gold > 0) cells.push(`<div class="hero-stat"><b>${qtyShort(gold)}</b><span>جولد اتوسّط</span></div>`);
+  if (silk > 0) cells.push(`<div class="hero-stat"><b>${qtyText('silk', silk, false)}</b><span>سلك اتوسّط</span></div>`);
+  if (gold > 0) cells.push(`<div class="hero-stat"><b>${qtyText('gold', gold, false)}</b><span>جولد اتوسّط</span></div>`);
   if (mins > 0) cells.push(`<div class="hero-stat"><b>${mins < 60 ? `${mins} د` : `${Math.round(mins / 60)} س`}</b><span>متوسط التسليم</span></div>`);
   if (!cells.length) return '';
   return `<div class="hero-stats proof">${cells.join('')}</div>`;
