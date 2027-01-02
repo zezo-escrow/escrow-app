@@ -1778,6 +1778,14 @@ function sectionHead(title, count) {
   return `<div class="sec-head"><h3>${title}</h3><span class="count-pill">${count}</span></div>`;
 }
 
+/** عنوان قسم بيدوس عليه المستخدم عشان يفتح الصفحة الكاملة. */
+function sectionHeadLink(title, count, go) {
+  return `<button class="sec-head sec-head-link" data-go="${go}">
+    <h3>${title}</h3>
+    <span class="sec-head-side"><span class="count-pill">${count}</span><span class="sec-head-more">شوف الكل ‹</span></span>
+  </button>`;
+}
+
 function requestsBlock() {
   const incoming = state.requests?.incoming || [];
   const outgoing = (state.requests?.outgoing || []).filter((r) => r.status === 'pending');
@@ -1825,10 +1833,25 @@ function myOrdersView() {
     </div>
     ${sectionHead('أوردرات نشطة', active.length)}
     ${active.length ? active.map(myOrderCard).join('') : '<p class="muted">مفيش أوردرات نشطة دلوقتي.</p>'}
-    ${sectionHead('أوردرات تمت', finished.length)}
-    ${finished.length ? finished.map(myOrderCard).join('') : '<p class="muted">لسه مفيش أوردر اتقفل.</p>'}
+    ${sectionHeadLink('أوردرات تمت', finished.length, 'finishedorders')}
+    ${finished.length ? finished.slice(0, 5).map(myOrderCard).join('') : '<p class="muted">لسه مفيش أوردر اتقفل.</p>'}
+    ${finished.length > 5 ? '<p class="info-note">في أوردرات تانية في صفحة «أوردرات تمت».</p>' : ''}
     ${sectionHead('إعلاناتي المتاحة', waiting.length)}
     ${waiting.length ? `<div class="listings">${waiting.map((o) => offerNoOrderCard(o, withOrder.has(o.id))).join('')}</div>` : '<p class="muted">مفيش إعلانات فيها كمية متاحة دلوقتي.</p>'}
+  `;
+}
+
+function finishedOrdersView() {
+  const orders = state.orders || [];
+  const finished = orders.filter((o) => o.status === 'done' || o.status === 'canceled');
+  const shown = finished.slice(0, state.finishedLimit || 20);
+  return `${header()}
+    <h2>أوردرات تمت</h2>
+    <p class="muted">كل الأوردرات اللي اتقفلت.</p>
+    ${finished.length ? shown.map(myOrderCard).join('') : '<p class="muted">لسه مفيش أوردر اتقفل.</p>'}
+    ${finished.length > shown.length
+      ? `<div class="actions"><button class="btn ghost" data-finished-more="1">شوف المزيد</button></div>`
+      : ''}
   `;
 }
 
@@ -2208,7 +2231,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'notices', 'myads', 'track', 'privacy', 'faq', 'stats', 'about', 'reviews'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'finishedorders', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'notices', 'myads', 'track', 'privacy', 'faq', 'stats', 'about', 'reviews'];
 
 
 /* ===================== الإشعارات ===================== */
@@ -2473,6 +2496,7 @@ function render() {
     menu: menuView,
     account: accountView,
     settings: settingsView,
+    finishedorders: finishedOrdersView,
     adminservers: adminServersView,
     adminusers: adminUsersView,
     adminstats: adminStatsView,
@@ -2994,7 +3018,7 @@ let navBacking = false;
 
 const VIEW_PATHS = {
   home: '/', offers: '/offers', myorders: '/myorders', new: '/new', myads: '/myads', notices: '/notices',
-  settings: '/settings', account: '/account', favorites: '/favorites', faq: '/faq', about: '/about',
+  settings: '/settings', finishedorders: '/finished-orders', account: '/account', favorites: '/favorites', faq: '/faq', about: '/about',
   privacy: '/privacy', agreement: '/agreement', support: '/support', suggest: '/suggest', track: '/track',
   stats: '/stats', reviews: '/reviews', adminusers: '/admin/users', adminstats: '/admin/stats',
   admindisputes: '/admin/disputes', adminreports: '/admin/reports', adminservers: '/admin/servers',
@@ -3664,6 +3688,11 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast('مش قادرين نفتح إعدادات الإشعارات.');
     }
+    return;
+  }
+  if (target.dataset.finishedMore) {
+    state.finishedLimit = (state.finishedLimit || 20) + 20;
+    render();
     return;
   }
   if (target.dataset.notifyMaster) {
