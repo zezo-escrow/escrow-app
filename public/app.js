@@ -586,7 +586,7 @@ function homeInfo() {
   const fee = state.feePct || 5;
   const servers = (state.servers || []).slice(0, 8);
   return `<section class="hero">
-    <h2 class="hero-title">وساطة سلك مضمونة بين اللاعبين</h2>
+    <h2 class="hero-title">اول تطبيق وساطة لسيرفرات سيلك رود</h2>
     <p class="hero-text">السلك بيتقفل عند الوسيط، والفلوس بتتقفل عنده كمان، ومحدش بيستلم حقه غير لما التاني يخلّص. الوسيط بياخد عمولة ${fee}% بس على كل أوردر.</p>
     <div class="hero-stats">
       <div class="hero-stat"><b>${fee}%</b><span>العمولة</span></div>
