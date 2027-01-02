@@ -1157,6 +1157,7 @@ function menuView() {
       ${canDo('accounts') ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
       ${canDo('settings') ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('prices', 'doc', 'أسعار السيرفرات', 'أرخص سعر وتاريخ الأسعار لكل سيرفر')}
+      ${menuRow('reviews', 'star', 'تقييمات الوسيط', 'آراء اللي تعاملوا معاه')}
       ${canDo('settings') ? menuRow('adminpayments', 'gear', 'أرقام استلام الفلوس', 'فودافون كاش وبينانس اللي المشتري بيحوّل عليهم') : ''}
       ${menuRow('faq', 'help', 'الأسئلة الشائعة', 'أهم 10 أسئلة عن الصفقة')}
       ${canDo('settings') ? menuRow('stats', 'doc', 'أرقام السوق', 'تداول وعمولات وإعلانات') : ''}
@@ -2403,7 +2404,7 @@ function chatBlock() {
   </section>`;
 }
 
-const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'finishedorders', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'notices', 'myads', 'track', 'privacy', 'faq', 'stats', 'about', 'reviews'];
+const GATED_VIEWS = ['new', 'order', 'orders', 'myorders', 'account', 'settings', 'finishedorders', 'adminservers', 'adminusers', 'adminstats', 'adminreports', 'admindisputes', 'report', 'favorites', 'suggest', 'adminsuggestions', 'notices', 'myads', 'stats'];
 
 
 /* ===================== الإشعارات ===================== */
@@ -2555,7 +2556,15 @@ async function loadMarketStats() {
 }
 
 async function loadReviews(userId) {
-  try { state.reviews = await api('/api/users/' + userId + '/reviews'); } catch { state.reviews = null; }
+  const id = Number(userId) || state.middleId || 0;
+  try {
+    state.reviews = await api('/api/users/' + id + '/reviews');
+    if (!state.reviewsName) {
+      state.reviewsName = id === state.middleId ? (state.middleName || 'الوسيط') : (state.reviewsName || '');
+    }
+  } catch (error) {
+    state.reviews = null;
+  }
 }
 
 const FAQ = [
