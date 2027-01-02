@@ -338,6 +338,18 @@ function authView() {
       <button class="${isLogin ? 'on' : ''}" data-auth="login">تسجيل دخول</button>
       <button class="${isLogin ? '' : 'on'}" data-auth="register">حساب جديد</button>
     </div>
+    ${isLogin && state.signupStage === 'forgot' ? `<div class="code-box">
+      <h3 style="text-align:center;margin:6px 0 10px">نسيت الباسورد</h3>
+      <p class="muted" style="text-align:center">اكتب إيميل حسابك وهنبعتلك لينك تحط منه باسورد جديد. اللينك صالح ساعة.</p>
+      <form id="forgotForm">
+        <div class="field"><label for="femail">الإيميل</label>
+          <input id="femail" name="femail" type="email" inputmode="email" autocomplete="email" required /></div>
+        ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
+        <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>ابعت اللينك</button></div>
+      </form>
+      <div class="actions"><button class="btn ghost" type="button" data-auth="login">رجوع للدخول</button></div>
+      ${state.forgotSent ? '<p class="info-note" style="text-align:center">لو الإيميل ده متسجل عندنا، بعتنالك لينك. بص في الوارد والسبام.</p>' : ''}
+    </div>` : ''}
     ${!isLogin && state.signupStage === 'verify' ? `<div class="code-box">
       <h3 style="text-align:center;margin:6px 0 10px">اتأكد من إيميلك</h3>
       <p class="muted" style="text-align:center">بعتنا لينك تأكيد على <bdi>${esc(state.signupEmail || '')}</bdi>. افتح الإيميل واضغط على اللينك، وبعد كده سجل دخول عادي.</p>
@@ -367,7 +379,7 @@ function authView() {
     </label>
     <p class="info-note g-note" id="gNote">سجل بحساب جوجل، أو بالإيميل والكود تحت.</p>
     <a class="gbtn-own ${state.agreeTicked ? '' : 'locked'}" href="/auth/google/start"><span class="gicon" aria-hidden="true">G</span>المتابعة بحساب جوجل</a>` : ''}
-    ${(!isLogin && !state.emailSignup && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') || state.signupStage === 'verify' ? '' : `<form id="authForm">
+    ${(!isLogin && !state.emailSignup && google) || (!isLogin && state.emailSignup && state.signupStage === 'code') || state.signupStage === 'verify' || (isLogin && state.signupStage === 'forgot') ? '' : `<form id="authForm">
       ${isLogin
         ? `<div class="field">
         <label for="name">الإيميل أو الرقم أو الاسم</label>
@@ -396,6 +408,7 @@ function authView() {
         <label for="password">الباسورد</label>
         <input id="password" name="password" type="password" autocomplete="${isLogin ? 'current-password' : 'new-password'}" required />
       </div>
+      ${isLogin ? '<div class="actions" style="justify-content:flex-end"><button class="linklike" type="button" data-forgot-password="1">نسيت الباسورد؟</button></div>' : ''}
       ${isLogin ? '' : `<label class="agree-check">
         <input type="checkbox" id="agree" name="agree" ${state.agreeTicked ? 'checked' : ''} />
         <span>أوافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>، وبايع ومشتري كل معاملة موافقين عليها.</span>
@@ -1296,6 +1309,16 @@ function settingsView() {
       <div class="fact-line"><span>الحالة</span><b>${state.me.emailAlerts === false ? 'مقفولة' : 'شغالة'}</b></div>
       <div class="actions"><button class="btn ${state.me.emailAlerts === false ? 'primary' : ''}" data-toggle-email-alerts="1">${state.me.emailAlerts === false ? 'شغّل تنبيهات الإيميل' : 'اقفل تنبيهات الإيميل'}</button></div>
     </section>` : ''}
+    ${!state.me?.email ? `<section class="info-card">
+      <h3 class="info-title">ضيف إيميل لحسابك</h3>
+      <p class="info-note">من غير إيميل مفيش طريقة ترجّع باسوردك لو نسيته. ضيف إيميلك هنا، وهنبعتلك لينك تأكيد — حسابك بيفضل شغال عادي لحد ما تأكده.</p>
+      <form id="addEmailForm">
+        <div class="field"><label for="addEmail">الإيميل</label>
+          <input id="addEmail" name="addEmail" type="email" inputmode="email" autocomplete="email" required /></div>
+        <div class="actions"><button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>حفظ وبعت لينك التأكيد</button></div>
+      </form>
+      ${state.emailAdded ? '<p class="info-note">تم. بص في إيميلك واضغط لينك التأكيد عشان الاسترجاع يشتغل.</p>' : ''}
+    </section>` : ''}
     <section class="info-card">
       <h3 class="info-title">تحديث التطبيق</h3>
       <p class="info-note">التطبيق بيتأكد من نفسه لو فيه إصدار أحدث وينزّله ويطلب منك تأكيد التركيب. مفيش لينكات تتنزّل بإيدك.</p>
@@ -1847,6 +1870,28 @@ function myOrdersView() {
     ${sectionHead('إعلاناتي المتاحة', waiting.length)}
     ${waiting.length ? `<div class="listings">${waiting.map((o) => offerNoOrderCard(o, withOrder.has(o.id))).join('')}</div>` : '<p class="muted">مفيش إعلانات فيها كمية متاحة دلوقتي.</p>'}
   `;
+}
+
+function resetPasswordView() {
+  const token = new URLSearchParams(location.search).get('t') || '';
+  return `<div class="auth">
+    <div class="auth-brand" aria-label="Sro Market">
+      <img class="brand-mark" src="/logo-mark.png" width="26" height="26" alt="" />
+      <span class="brand-word"><b>SRO</b><i>MARKET</i></span>
+    </div>
+    <h2 style="text-align:center">باسورد جديد</h2>
+    <p class="muted" style="text-align:center">اكتب الباسورد الجديد مرتين. كل الجلسات القديمة هتتقفل بعد الحفظ.</p>
+    ${!token ? '<p class="error">اللينك ناقص. اطلب لينك جديد من صفحة الدخول.</p>' : ''}
+    <form id="resetForm" data-token="${esc(token)}">
+      <div class="field"><label for="np">الباسورد الجديد</label>
+        <input id="np" name="np" type="password" autocomplete="new-password" minlength="6" required /></div>
+      <div class="field"><label for="np2">تأكيد الباسورد</label>
+        <input id="np2" name="np2" type="password" autocomplete="new-password" minlength="6" required /></div>
+      ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
+      <div class="actions"><button class="btn primary" type="submit" ${state.busy || !token ? 'disabled' : ''}>احفظ الباسورد</button></div>
+    </form>
+    <div class="actions"><button class="btn ghost" type="button" data-go="auth">رجوع للدخول</button></div>
+  </div>`;
 }
 
 function finishedOrdersView() {
@@ -2516,6 +2561,7 @@ function render() {
     account: accountView,
     settings: settingsView,
     finishedorders: finishedOrdersView,
+    resetpassword: resetPasswordView,
     adminservers: adminServersView,
     adminusers: adminUsersView,
     adminstats: adminStatsView,
@@ -3037,7 +3083,7 @@ let navBacking = false;
 
 const VIEW_PATHS = {
   home: '/', offers: '/offers', myorders: '/myorders', new: '/new', myads: '/myads', notices: '/notices',
-  settings: '/settings', finishedorders: '/finished-orders', account: '/account', favorites: '/favorites', faq: '/faq', about: '/about',
+  settings: '/settings', finishedorders: '/finished-orders', resetpassword: '/reset-password', account: '/account', favorites: '/favorites', faq: '/faq', about: '/about',
   privacy: '/privacy', agreement: '/agreement', support: '/support', suggest: '/suggest', track: '/track',
   stats: '/stats', reviews: '/reviews', adminusers: '/admin/users', adminstats: '/admin/stats',
   admindisputes: '/admin/disputes', adminreports: '/admin/reports', adminservers: '/admin/servers',
@@ -3297,6 +3343,13 @@ app.addEventListener('click', async (event) => {
   if (target.dataset.enablePush) {
     const ok = await enablePush();
     toast(ok ? 'الإشعارات اتشغلت.' : 'مقدرناش نشغل الإشعارات. اتأكد من إذن الإشعارات في إعدادات المتصفح.');
+    render();
+    return;
+  }
+  if (target.dataset.forgotPassword) {
+    state.signupStage = 'forgot';
+    state.error = '';
+    state.forgotSent = false;
     render();
     return;
   }
@@ -4308,6 +4361,66 @@ app.addEventListener('submit', async (event) => {
     return;
   }
 
+  if (form.id === 'forgotForm') {
+    const email = (form.querySelector('#femail')?.value || '').trim();
+    state.busy = true;
+    state.error = '';
+    render();
+    try {
+      await api('/api/password/forgot', { method: 'POST', body: { email } });
+      state.forgotSent = true;
+      state.signupEmail = email;
+    } catch (error) {
+      state.error = error.message || 'مش قادرين نبعت اللينك دلوقتي.';
+    }
+    state.busy = false;
+    render();
+    return;
+  }
+  if (form.id === 'resetForm') {
+    const token = form.dataset.token || '';
+    const np = (form.querySelector('#np')?.value || '');
+    const np2 = (form.querySelector('#np2')?.value || '');
+    if (np !== np2) {
+      state.error = 'الباسوردين مش زي بعض.';
+      render();
+      return;
+    }
+    state.busy = true;
+    state.error = '';
+    render();
+    try {
+      await api('/api/password/reset', { method: 'POST', body: { token, password: np } });
+      state.busy = false;
+      state.authMode = 'login';
+      state.signupStage = 'form';
+      state.error = '';
+      toast('الباسورد اتغير. سجل دخول بالباسورد الجديد.');
+      state.view = 'auth';
+      render();
+    } catch (error) {
+      state.busy = false;
+      state.error = error.message || 'مش قادرين نحفظ الباسورد.';
+      render();
+    }
+    return;
+  }
+  if (form.id === 'addEmailForm') {
+    const email = (form.querySelector('#addEmail')?.value || '').trim();
+    state.busy = true;
+    render();
+    try {
+      const res = await api('/api/account/email', { method: 'POST', body: { email } });
+      state.me = { ...state.me, email: res.email, emailVerified: false, emailSoft: true };
+      state.emailAdded = true;
+      toast(res.sent ? 'بعتنا لينك التأكيد على إيميلك.' : 'الإيميل اتحفظ، بس الرسالة مابعتتش دلوقتي.');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نحفظ الإيميل.');
+    }
+    state.busy = false;
+    render();
+    return;
+  }
   if (form.id === 'authForm') {
     const name = form.name.value.trim();
     const password = form.password.value;
