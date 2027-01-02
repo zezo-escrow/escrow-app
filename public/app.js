@@ -673,7 +673,7 @@ function homeInfo() {
     <div class="app-dl-body">
       <div class="app-dl-head"><b>حمّل تطبيق Sro Market</b><span class="app-dl-ver">v${APP_VERSION}</span></div>
       <p class="app-dl-line">اول تطبيق وساطة لسيرفرات سيلك رود</p>
-      <p class="app-dl-note">أندرويد: نزّل ملف APK وثبّته. آيفون: افتح الموقع من سفاري واختار «إضافة إلى الشاشة الرئيسية».</p>
+      <p class="app-dl-note">أندرويد: نزّل ملف APK وثبّته. آيفون: افتح الموقع من سفاري واختار «إضافة إلى الشاشة الرئيسية». <a href="/download" data-link style="color:inherit;text-decoration:underline">طريقة التحميل والتثبيت</a></p>
     </div>
     <a class="btn primary app-dl-btn" href="/sromarket.apk" download>تحميل التطبيق</a>
   </section>
