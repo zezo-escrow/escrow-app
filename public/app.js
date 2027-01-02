@@ -185,6 +185,29 @@ function applyI18nDom(root) {
   });
 }
 
+// عنوان الصفحة ووصفها بيتغيروا مع التنقل، عشان التاب والمشاركة يبقوا صح.
+const VIEW_SEO = {
+  home: ['Sro Market · وساطة سلك وجولد في سيرفرات سيلك رود', 'اشتري وبيع سلك وجولد في سيرفرات سيلك رود بأمان مع وساطة Sro Market. عمولة 5% بس.'],
+  offers: ['سوق السلك والجولد · أسعار سيرفرات سيلك رود · Sro Market', 'كل إعلانات السلك والجولد على سيرفرات سيلك رود في مكان واحد، بأسعار محدثة ووساطة مضمونة.'],
+  faq: ['أسئلة شائعة عن الوساطة · Sro Market', 'إزاي الوساطة بتشتغل، العمولة كام، وإيه اللي يحصل لو حصل خلاف على أوردر.'],
+  about: ['عن Sro Market · وساطة سيرفرات سيلك رود', 'تطبيق وساطة لسيرفرات سيلك رود: السلك والفلوس بيتقفلوا عند الوسيط لحد ما الصفقة تخلص.'],
+  agreement: ['اتفاقية الاستخدام · Sro Market', 'شروط استخدام Sro Market ومسؤوليات البايع والمشتري والوسيط.'],
+  reviews: ['تقييمات المستخدمين · Sro Market', 'تقييمات اللي اشتروا وباعوا على Sro Market.'],
+  stats: ['أرقام السوق · Sro Market', 'أرقام السوق: عدد السيرفرات والإعلانات والصفقات.'],
+  auth: ['تسجيل الدخول · Sro Market', 'ادخل على حسابك في Sro Market.'],
+};
+
+function setPageSeo() {
+  try {
+    const item = VIEW_SEO[state.view];
+    if (!item) return;
+    if (document.title !== item[0]) document.title = item[0];
+    const tag = document.querySelector('meta[name="description"]');
+    if (tag && tag.getAttribute('content') !== item[1]) tag.setAttribute('content', item[1]);
+  } catch (error) {
+  }
+}
+
 function applyChrome() {
   const l = state.lang || 'ar';
   document.documentElement.lang = l;
@@ -2520,6 +2543,7 @@ function offlineView() {
 
 function render() {
   applyChrome();
+  setPageSeo();
   if (state.offline) {
     app.innerHTML = offlineView();
     applyI18nDom(app);
@@ -3040,6 +3064,12 @@ async function boot() {
       const savedLang = localStorage.getItem('sm.lang');
       const savedTheme = localStorage.getItem('sm.theme');
       if (savedLang) state.lang = savedLang;
+      // اللغة من اللينك (بيستخدمها جوجل في hreflang) بتغلب المحفوظ.
+      const urlLang = new URLSearchParams(location.search).get('lang');
+      if (['ar', 'en', 'tr'].includes(urlLang)) state.lang = urlLang;
+      // البحث من اللينك: /offers?q=... بيفتح السوق وهو مفلتر.
+      const urlQuery = new URLSearchParams(location.search).get('q');
+      if (urlQuery) state.query = urlQuery.slice(0, 60);
       if (savedTheme) state.theme = savedTheme;
     } catch {}
   }
