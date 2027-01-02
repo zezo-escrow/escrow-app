@@ -2721,18 +2721,29 @@ function hoursHtml() {
   const label = state.lang === 'ar' ? 'ساعات العمل' : state.lang === 'tr' ? 'Çalışma saatleri' : 'Working hours';
   if (!m) return `<p class="info-line">${label}: <b>${esc(raw)}</b></p>`;
   const loc = state.lang === 'ar' ? 'ar-EG' : state.lang === 'tr' ? 'tr-TR' : 'en-GB';
-  const fmt = (h, mi, tz) => {
-    try {
-      return new Intl.DateTimeFormat(loc, { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz })
-        .format(new Date(Date.UTC(2027, 0, 1, Number(h), Number(mi))));
-    } catch (error) { return `${h}:${mi}`; }
+  // ساعة الحائط بتاعة القاهرة -> اللحظة الحقيقية -> توقيت الزائر
+  const offsetMs = (date, tz) => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(date).reduce((acc, part) => { acc[part.type] = part.value; return acc; }, {});
+    return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute), Number(parts.second)) - date.getTime();
   };
-  const cairo = `${fmt(m[1], m[2], 'Africa/Cairo')} - ${fmt(m[3], m[4], 'Africa/Cairo')}`;
+  const instantAt = (h, mi, tz) => {
+    const guess = Date.UTC(2027, 0, 1, Number(h), Number(mi));
+    return new Date(guess - offsetMs(new Date(guess), tz));
+  };
+  const fmt = (instant, tz) => {
+    try {
+      return new Intl.DateTimeFormat(loc, { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz }).format(instant);
+    } catch (error) { return ''; }
+  };
+  const startCairo = instantAt(m[1], m[2], 'Africa/Cairo');
+  const endCairo = instantAt(m[3], m[4], 'Africa/Cairo');
+  const cairo = `${fmt(startCairo, 'Africa/Cairo')} - ${fmt(endCairo, 'Africa/Cairo')}`;
   let deviceTz = 'Africa/Cairo';
   try { deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Cairo'; } catch (error) {}
   const egyptLabel = state.lang === 'ar' ? 'بتوقيت مصر' : state.lang === 'tr' ? 'Mısır saati' : 'Egypt time';
   if (deviceTz === 'Africa/Cairo') return `<p class="info-line">${label}: <b>${cairo}</b> ${egyptLabel}</p>`;
-  const local = `${fmt(m[1], m[2], deviceTz)} - ${fmt(m[3], m[4], deviceTz)}`;
+  const local = `${fmt(startCairo, deviceTz)} - ${fmt(endCairo, deviceTz)}`;
   const yourLabel = state.lang === 'ar' ? 'بتوقيتك' : state.lang === 'tr' ? 'sizin saatinizle' : 'your time';
   return `<p class="info-line">${label}: <b>${cairo}</b> ${egyptLabel} · ${local} ${yourLabel}</p>`;
 }
