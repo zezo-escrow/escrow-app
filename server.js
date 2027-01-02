@@ -294,6 +294,7 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS notices_user_idx ON notices (user_id)');
   await pool.query('CREATE INDEX IF NOT EXISTS device_tokens_user_idx ON device_tokens (user_id)');
+  await pool.query('ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo TEXT');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS name TEXT');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS pass_hash TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS email_codes_email_idx ON email_codes (lower(email))');
@@ -1733,19 +1734,28 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (method === 'GET') {
       const since = Number(new URL(req.url, 'http://x').searchParams.get('since') || 0);
       const rows = await prep(`
-        SELECT m.id, m.body, m.created_at, u.name AS user_name, m.user_id
+        SELECT m.id, m.body, m.photo, m.created_at, u.name AS user_name, m.user_id
         FROM messages m JOIN users u ON u.id = m.user_id
         WHERE m.order_id = ? AND m.id > ? ORDER BY m.id ASC LIMIT 200
       `).all(orderId, since);
-      return json(res, 200, { messages: rows.map((m) => ({ id: m.id, body: m.body, createdAt: m.created_at, user: m.user_name, userId: m.user_id })) });
+      return json(res, 200, { messages: rows.map((m) => ({ id: m.id, body: m.body, photo: m.photo || null, createdAt: m.created_at, user: m.user_name, userId: m.user_id })) });
     }
     if (method === 'POST') {
       const body = await readBody(req);
       const text = String(body.body || '').trim().slice(0, 1000);
-      if (!text) return json(res, 400, { error: 'اكتب رسالة.' });
-      const info = await prep('INSERT INTO messages(order_id, user_id, body, created_at) VALUES(?,?,?,?) RETURNING id').run(orderId, user.id, text, now());
-      const m = await prep('SELECT id, body, created_at FROM messages WHERE id = ?').get(info.rows[0].id);
-      return json(res, 200, { message: { id: m.id, body: m.body, createdAt: m.created_at, user: user.name, userId: user.id } });
+      let photo = null;
+      const rawPhoto = typeof body.photo === 'string' ? body.photo : '';
+      if (rawPhoto) {
+        const match = rawPhoto.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+        if (!match) return json(res, 400, { error: 'الصورة مش مقروءة، جرب صورة تانية.' });
+        const buffer = Buffer.from(match[2], 'base64');
+        if (buffer.length > 1_200_000) return json(res, 400, { error: 'الصورة كبيرة، خليها أصغر.' });
+        photo = `data:image/${match[1]};base64,${match[2]}`;
+      }
+      if (!text && !photo) return json(res, 400, { error: 'اكتب رسالة أو ابعت صورة.' });
+      const info = await prep('INSERT INTO messages(order_id, user_id, body, photo, created_at) VALUES(?,?,?,?,?) RETURNING id').run(orderId, user.id, text, photo, now());
+      const m = await prep('SELECT id, body, photo, created_at FROM messages WHERE id = ?').get(info.rows[0].id);
+      return json(res, 200, { message: { id: m.id, body: m.body, photo: m.photo || null, createdAt: m.created_at, user: user.name, userId: user.id } });
     }
   }
 
