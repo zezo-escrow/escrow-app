@@ -3457,6 +3457,15 @@ async function boot() {
       if (savedTheme) state.theme = savedTheme;
     } catch {}
   }
+  // ?lang في اللينك بيغيّر لغة الحساب نفسه، عشان إشعاراته وإيميلاته تيجي بلغته.
+  try {
+    const urlLang = new URLSearchParams(location.search).get('lang');
+    if (urlLang && ['ar', 'en', 'tr'].includes(urlLang) && state.me && state.me.lang !== urlLang) {
+      const res = await api('/api/prefs', { method: 'POST', body: { lang: urlLang } });
+      if (res && res.user) state.me = { ...state.me, lang: urlLang };
+      state.lang = urlLang;
+    }
+  } catch (error) {}
   applyChrome();
   await loadAll().catch(() => {});
   await loadRequests();
