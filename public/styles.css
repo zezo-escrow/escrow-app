@@ -1091,3 +1091,7 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .verify-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .verify-text b { font-size: 13.5px; }
 .verify-text span { font-size: 12px; color: var(--ink-2); }
+
+/* تأكيد الإيميل من شاشة الدخول */
+.verify-login { border: 1px solid rgba(244,81,74,.35); background: rgba(244,81,74,.08); border-radius: 12px; padding: 10px 12px; margin: 10px 0; display: grid; gap: 8px; }
+.verify-login .muted { margin: 0; font-size: 12.5px; }
