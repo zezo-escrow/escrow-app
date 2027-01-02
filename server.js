@@ -375,6 +375,16 @@ async function initDb() {
     created_at TEXT NOT NULL,
     PRIMARY KEY (ref, kind)
   )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS trusted_devices (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL,
+    user_agent TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS trusted_devices_user_idx ON trusted_devices (user_id)');
+  await pool.query('CREATE INDEX IF NOT EXISTS trusted_devices_token_idx ON trusted_devices (token_hash)');
   await pool.query(`CREATE TABLE IF NOT EXISTS recovery_codes (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -975,6 +985,31 @@ function totpVerify(secret, code) {
 }
 
 // أكواد استرجاع لمرة واحدة: بتتخزن مشفرة، وبتظهر للمستخدم مرة واحدة بس وقت إنشائها.
+// جهاز موثوق: بعد ما الكود يتقبل مرة، الجهاز بيفضل موثوق 30 يوم بدل ما يطلب كود كل مرة.
+const TRUST_DAYS = 30;
+const hashDeviceToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
+function setTrustCookie(res, token) {
+  res.setHeader('set-cookie', `tfa=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * TRUST_DAYS}${process.env.COOKIE_SECURE === '0' ? '' : '; Secure'}`);
+}
+
+async function trustDevice(res, req, userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const expires = new Date(Date.now() + TRUST_DAYS * 24 * 3600 * 1000).toISOString();
+  await prep('INSERT INTO trusted_devices(user_id, token_hash, user_agent, created_at, expires_at) VALUES(?,?,?,?,?)')
+    .run(userId, hashDeviceToken(token), String(req.headers['user-agent'] || '').slice(0, 160), now(), expires);
+  setTrustCookie(res, token);
+}
+
+async function isTrustedDevice(req, userId) {
+  const token = parseCookies(req).tfa;
+  if (!token) return false;
+  const row = await prep('SELECT id, expires_at FROM trusted_devices WHERE user_id = ? AND token_hash = ?').get(userId, hashDeviceToken(token));
+  if (!row) return false;
+  if (Date.parse(row.expires_at) < Date.now()) return false;
+  return true;
+}
+
 function makeRecoveryCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
@@ -1442,6 +1477,7 @@ async function handleApi(req, res, pathname) {
     const row = await prep('SELECT pass_hash, totp_on FROM users WHERE id = ?').get(user.id);
     if (!row || !checkPassword(String(body.password || ''), row.pass_hash)) return json(res, 400, { error: 'الباسورد غلط.' });
     await prep('UPDATE users SET totp_on = 0, totp_secret = NULL WHERE id = ?').run(user.id);
+    await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(user.id);
     return json(res, 200, { ok: true, totpOn: false });
   }
 
@@ -1890,7 +1926,7 @@ async function handleApi(req, res, pathname) {
         email: row.email,
       });
     }
-    if (Number(row.totp_on) === 1 && row.totp_secret) {
+    if (Number(row.totp_on) === 1 && row.totp_secret && !(await isTrustedDevice(req, row.id))) {
       const challenge = crypto.randomBytes(24).toString('hex');
       const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
       await prep('INSERT INTO login_challenges(token, user_id, expires_at, used, created_at) VALUES(?,?,?,0,?)')
@@ -1937,6 +1973,7 @@ async function handleApi(req, res, pathname) {
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
+    await trustDevice(res, req, row.id).catch(() => {});
     return json(res, 200, { user: { id: row.id, name: row.name, role: row.role, perm: permOf(row) } });
   }
 
@@ -2018,6 +2055,7 @@ async function handleApi(req, res, pathname) {
     if (had2fa) {
       await prep('UPDATE users SET totp_on = 0, totp_secret = NULL WHERE id = ?').run(row.user_id);
       await prep('DELETE FROM recovery_codes WHERE user_id = ?').run(row.user_id);
+      await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(row.user_id);
       await addNotice(row.user_id, 'warn',
         'اتعمل استرجاع باسورد من لينك الإيميل، عشان كده التحقق بخطوتين اتقفل وأكواد الاسترجاع القديمة اتلغت. شغّله تاني من الإعدادات.',
         null);
@@ -2373,7 +2411,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     // نفس نص الإشعار اللي جوه التطبيق، جاهز للإشعار اللي على الموبايل.
     const notifyTitle = lastNotice ? (NOTICE_TITLES[lastNoticeKind] || 'تحديث على حسابك') : 'تحديث على حسابك';
     const notifyBody = (lastNotice && String(lastNotice).trim()) ? String(lastNotice) : (latest && latest.body ? String(latest.body) : 'افتح التطبيق تشوف الجديد.');
-    const payload = { requests: incoming, notices: noticeCount, lastNotice, lastNoticeKind, lastNoticeId, notifyTitle, notifyBody, latestNotice: latest ? { id: latest.id, kind: latest.kind, body: latest.body } : null };
+    const payload = { requests: incoming, notices: noticeCount, lastNotice, lastNoticeKind, lastNoticeId, notifyTitle, notifyBody, totpOn: Number(user.totp_on) === 1, latestNotice: latest ? { id: latest.id, kind: latest.kind, body: latest.body } : null };
     if (!can(user, 'orders')) return json(res, 200, { pending: 0, orders: [], ...payload });
     const rows = await prep(`${orderSelect} WHERE o.middle_id = ? AND o.middle_seen = 0 AND o.status NOT IN ('done','canceled') ORDER BY o.id DESC LIMIT 20`).all(user.id);
     return json(res, 200, { pending: rows.length, orders: rows.map(orderView), ...payload });
@@ -3956,10 +3994,23 @@ function spaShell(req, pathname, searchParams) {
   return `${pre}${seoHead(req, pathname)}${spaTemplate.post}`;
 }
 
+function assetVersion(name) {
+  try {
+    return String(Math.round(fs.statSync(path.join(publicDir, name)).mtimeMs));
+  } catch (error) {
+    return '1';
+  }
+}
+
 function serveSpa(req, res, pathname, searchParams) {
   let html = '';
   try {
     html = spaShell(req, pathname, searchParams);
+    // نسخة على اسم الملف: أي تحديث للتطبيق بيتحمّل من غير ما الكاش القديم يمسك.
+    html = html
+      .replace('/app.js"', `/app.js?v=${assetVersion('app.js')}"`)
+      .replace('/i18n.js"', `/i18n.js?v=${assetVersion('i18n.js')}"`)
+      .replace('/styles.css"', `/styles.css?v=${assetVersion('styles.css')}"`);
   } catch (error) {
     res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('shell error');
