@@ -117,6 +117,7 @@ window.I18N = {"en":{"أسماء السيرفرات هتتضاف قريب، وب
       "شوف المزيد": "Show more",
       "كل الأوردرات اللي اتقفلت.": "All closed orders.",
       "في أوردرات تانية في صفحة «أوردرات تمت».": "There are more orders on the Completed orders page.",
+      "شوف كل الإشعارات القديمة": "Show older notifications",
     },
     tr: {
       "كل الأصناف": "Tümü",
@@ -229,6 +230,7 @@ window.I18N = {"en":{"أسماء السيرفرات هتتضاف قريب، وب
       "شوف المزيد": "Daha fazla göster",
       "كل الأوردرات اللي اتقفلت.": "Kapanan tüm siparişler.",
       "في أوردرات تانية في صفحة «أوردرات تمت».": "Tamamlanan siparişler sayfasında başka siparişler var.",
+      "شوف كل الإشعارات القديمة": "Eski bildirimleri göster",
     },
   };
   Object.keys(extra).forEach(function (lang) {
