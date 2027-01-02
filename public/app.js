@@ -882,6 +882,7 @@ function adminUsersView() {
           <button class="btn small" data-warn-user="${u.id}">تحذير</button>
           <button class="btn small" data-block-user="${u.id}" data-blocked="${u.blockedAds ? '1' : '0'}">${u.blockedAds ? 'اسمح بالإعلانات' : 'منع الإعلانات'}</button>
           <button class="btn small danger" data-suspend-user="${u.id}" data-suspended="${u.suspended ? '1' : '0'}">${u.suspended ? 'رجّعه' : 'وقف الحساب'}</button>
+          <button class="btn small ghost" data-make-middle="${u.id}">خليه وسيط</button>
           <button class="btn small ghost" data-note-user="${u.id}">ملاحظة</button>
           <button class="btn small ghost" data-delete-user="${u.id}">امسح الحساب</button>
           ${u.warnCount ? `<button class="btn small ghost" data-clear-warns="${u.id}">مسح التحذيرات</button>` : ''}
@@ -892,6 +893,7 @@ function adminUsersView() {
   return `${header()}
     <h2>إدارة الحسابات</h2>
     <p class="muted">من هنا تتابع كل حساب: تبعتله تحذير، تمنعه من تنزيل إعلانات، أو توقف حسابه خالص. التحذير بيوصل للحساب في الرئيسية وفي شات المساعدة والدعم.</p>
+    <p class="info-note">«خليه وسيط» بيدي الحساب صلاحية تحريك خطوات الأوردر بس. لو انت مش موجود، الوسيط التاني بيقدر يكمل الأوردرات، والأوردرات الجديدة بتتوزع على اللي عليه أقل شغل.</p>
     ${list.length ? `<div class="acct-list">${rows}</div>` : '<p class="muted">مفيش حسابات لسه.</p>'}
   `;
 }
@@ -5013,7 +5015,7 @@ async function sendTransferForm() {
 }
 
 document.addEventListener('click', async (event) => {
-  const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-2fa-start],[data-2fa-cancel],[data-2fa-enable],[data-2fa-off-form],[data-2fa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa]');
+  const el = event.target.closest('[data-copy-text],[data-open-transfer],[data-cancel-transfer],[data-send-transfer],[data-confirm-transfer],[data-reject-transfer],[data-2fa-start],[data-2fa-cancel],[data-2fa-enable],[data-2fa-off-form],[data-2fa-disable],[data-pay-save],[data-ref-copy],[data-price-server],[data-cancel-2fa],[data-make-middle]');
   if (!el) return;
   event.preventDefault();
   const d = el.dataset;
@@ -5032,6 +5034,17 @@ document.addEventListener('click', async (event) => {
       render();
     } catch (error) {
       toast(error.message || 'مش قادرين نسجل القرار.');
+    }
+    return;
+  }
+  if (d.makeMiddle) {
+    try {
+      await api('/api/admin/users/role', { method: 'POST', body: { userId: Number(d.makeMiddle), role: 'middle', perm: 'middle' } });
+      toast('الحساب بقى وسيط، ويقدر يكمل الأوردرات.');
+      await loadAdminUsers({ force: true });
+      render();
+    } catch (error) {
+      toast(error.message || 'مش قادرين نغير الصلاحية.');
     }
     return;
   }
