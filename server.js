@@ -1548,6 +1548,11 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
     if (requestMatch[2] === 'reject') {
       await prep("UPDATE order_requests SET status = 'rejected' WHERE id = ?").run(request.id);
+      // صاحب الطلب لازم يعرف إنه اترفض، وإلا الطلب بيختفي من غير أي تفسير.
+      const reqOffer = await prep('SELECT server, item, amount FROM offers WHERE id = ?').get(request.offer_id);
+      await addNotice(request.requester_id, 'order_rejected',
+        `طلبك على إعلان ${reqOffer ? reqOffer.server : ''} (${reqOffer ? qtyText(itemOf(reqOffer.item), request.amount) : ''}) اترفض. تقدر تطلب من إعلان تاني.`,
+        `request:${request.id}`);
       return json(res, 200, { ok: true, status: 'rejected' });
     }
 
@@ -1643,6 +1648,8 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const reqBody = `طلب جديد على إعلانك: ${user.name} عايز ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. افتح «أوردراتي» توافق أو ترفض.`;
     const reqRef = `request:${info.rows[0].id}`;
     await addNotice(offer.user_id, 'order_request', reqBody, reqRef);
+    // المشتري كمان لازم يشوف إن طلبه اتبعت — من غير كده الشاشة بتبان كأن مفيش حاجة حصلت.
+    await addNotice(user.id, 'order_request_sent', `طلبك اتبعت لصاحب الإعلان: ${qtyText(oItem, wanted)} على ${offer.server} بـ${moneyText(dealPrice, currency)}. مستني موافقته.`, reqRef);
     await notifyMiddles('admin_order_request', `طلب أوردر جديد: ${user.name} طلب ${qtyText(oItem, wanted)} من إعلان ${offer.server} بـ${moneyText(dealPrice, currency)}. لسه مستني موافقة صاحب الإعلان.`, user.id, reqRef);
     void emailParty(offer.user_id, `طلب جديد على إعلانك — ${offer.server}`,
       `${user.name} طلب ${qtyText(oItem, wanted)} من إعلانك على سيرفر ${offer.server}.\n`
