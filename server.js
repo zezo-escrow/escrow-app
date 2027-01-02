@@ -296,6 +296,15 @@ async function initDb() {
   await pool.query('CREATE INDEX IF NOT EXISTS device_tokens_user_idx ON device_tokens (user_id)');
   await pool.query('ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verify_token TEXT');
+  await pool.query(`CREATE TABLE IF NOT EXISTS password_changes (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    token TEXT NOT NULL,
+    pass_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`);
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS name TEXT');
   await pool.query('ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS pass_hash TEXT');
   await pool.query('CREATE INDEX IF NOT EXISTS email_codes_email_idx ON email_codes (lower(email))');
@@ -857,6 +866,35 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  // إعادة إرسال لينك التأكيد من غير تسجيل دخول (لحساب لسه ما دخلش).
+  if (pathname === '/api/email/resend-verify-public' && method === 'POST') {
+    const body = await readBody(req);
+    const email = validEmail(body.email);
+    if (!email) return json(res, 400, { error: 'الإيميل مش مظبوط.' });
+    const row = await prep('SELECT id, name, email, email_verified_at FROM users WHERE lower(email) = ?').get(email);
+    if (!row) return json(res, 200, { sent: true });
+    if (row.email_verified_at) return json(res, 200, { alreadyVerified: true });
+    const mail = await sendVerifyEmail(req, row);
+    return json(res, 200, { sent: mail.sent.ok });
+  }
+
+  // لينك تأكيد تغيير الباسورد: التغيير مش بيسري غير لما يتفتح.
+  if (pathname === '/confirm-password' && method === 'GET') {
+    const t = String(new URL(req.url, 'https://x').searchParams.get('t') || '').trim();
+    const row = t ? await prep("SELECT * FROM password_changes WHERE token = ? AND used = 0").get(t) : null;
+    if (!row || Date.now() > Date.parse(row.expires_at)) {
+      res.writeHead(302, { location: '/?password=bad' });
+      res.end();
+      return true;
+    }
+    await prep('UPDATE users SET pass_hash = ? WHERE id = ?').run(row.pass_hash, row.user_id);
+    await prep('UPDATE password_changes SET used = 1 WHERE id = ?').run(row.id);
+    await prep('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
+    res.writeHead(302, { location: '/?password=ok' });
+    res.end();
+    return true;
+  }
+
   // لينك تأكيد الإيميل: بيفتح من الرسالة ويأكد الحساب على طول.
   if (pathname === '/verify' && method === 'GET') {
     const t = String(new URL(req.url, 'https://x').searchParams.get('t') || '').trim();
@@ -1198,6 +1236,14 @@ async function handleApi(req, res, pathname) {
     if (!row || !checkPassword(password, row.pass_hash)) return json(res, 401, { error: 'الاسم أو الرقم أو الباسورد غلط.' });
     if (row.deleted_at) return json(res, 401, { error: 'الاسم أو الرقم أو الباسورد غلط.' });
     if (row.suspended) return json(res, 403, { error: 'الحساب ده موقوف. كلّم المسؤول من صفحة المساعدة والدعم.' });
+    // الحسابات اللي عليها إيميل لازم تتأكد قبل الدخول. الحسابات القديمة بدون إيميل (زي حساب المسؤول) بتدخل عادي.
+    if (row.email && !row.email_verified_at) {
+      return json(res, 403, {
+        error: 'لازم تأكد إيميلك الأول قبل ما تدخل. بعتنالك لينك على ' + row.email + ' وقت التسجيل — لو مش لاقيه اضغط «ابعت اللينك تاني».',
+        needsVerify: true,
+        email: row.email,
+      });
+    }
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
@@ -1213,10 +1259,26 @@ async function handleApi(req, res, pathname) {
     if (!me || !checkPassword(current, me.pass_hash)) return json(res, 400, { error: 'الباسورد الحالي غلط.' });
     if (next.length < 6) return json(res, 400, { error: 'الباسورد الجديد لازم 6 حروف أو أكتر.' });
     if (next === current) return json(res, 400, { error: 'الباسورد الجديد زي القديم.' });
+    // الحساب اللي عليه إيميل: التغيير مش بيسري غير لما يدوس لينك التأكيد اللي في الإيميل.
+    if (me.email) {
+      const tok = crypto.randomBytes(24).toString('hex');
+      const expires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      await prep('INSERT INTO password_changes(user_id, token, pass_hash, expires_at, used, created_at) VALUES(?,?,?,?,0,?)')
+        .run(user.id, tok, hashPassword(next), expires, now());
+      const link = `${publicBase(req)}/confirm-password?t=${tok}`;
+      const sent = await sendMail({
+        to: me.email,
+        subject: 'تأكيد تغيير الباسورد في Sro Market',
+        text: `أهلاً ${me.name},\n\nطلبنا منك تغيير باسورد حسابك في Sro Market. اضغط اللينك ده عشان التغيير يسري:\n${link}\n\nاللينك صالح ساعة واحدة. لو مش انت اللي طلبته، اتجاهل الرسالة وباسوردك هيفضل زي ما هو.`,
+      });
+      if (!sent.ok) return json(res, 502, { error: 'الإيميل مابعتش، فالباسورد مفيش اتغير. جرب تاني بعد شوية.' });
+      return json(res, 200, { pending: true, email: me.email });
+    }
+    // حساب بدون إيميل (زي حساب المسؤول): مفيش وسيلة تأكيد، فالتغيير بيسري فورًا.
     await prep('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(next), user.id);
     const keep = parseCookies(req).sid;
     if (keep) await prep('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(user.id, keep);
-    return json(res, 200, { ok: true });
+    return json(res, 200, { ok: true, noEmail: true });
   }
 
   if (pathname === '/api/logout' && method === 'POST') {
@@ -3008,7 +3070,7 @@ async function servePublicPage(req, res, pathname) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
-    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/google/') || url.pathname === '/verify') {
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/google/') || url.pathname === '/verify' || url.pathname === '/confirm-password') {
       await handleApi(req, res, url.pathname);
       return;
     }
