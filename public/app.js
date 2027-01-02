@@ -109,6 +109,8 @@ function timeAgo(iso) {
 
 
 /* ===== اللغة والثيم ===== */
+const APP_VERSION = '1.0.0';
+
 const LANGS = [
   { key: 'ar', label: 'العربي' },
   { key: 'en', label: 'English' },
@@ -593,6 +595,17 @@ function homeInfo() {
       <div class="hero-stat"><b>٤</b><span>خطوات</span></div>
       <div class="hero-stat"><b>${servers.length || 8}</b><span>سيرفرات</span></div>
     </div>
+  </section>
+
+
+  <section class="app-dl">
+    <img class="app-dl-icon" src="/icon-192.png" alt="Sro Market" />
+    <div class="app-dl-body">
+      <div class="app-dl-head"><b>حمّل تطبيق Sro Market</b><span class="app-dl-ver">v${APP_VERSION}</span></div>
+      <p class="app-dl-line">اول تطبيق وساطة لسيرفرات سيلك رود</p>
+      <p class="app-dl-note">أندرويد: نزّل ملف APK وثبّته. آيفون: افتح الموقع من سفاري واختار «إضافة إلى الشاشة الرئيسية».</p>
+    </div>
+    <a class="btn primary app-dl-btn" href="/sromarket.apk" download>تحميل التطبيق</a>
   </section>
 
   <section class="info-card">
