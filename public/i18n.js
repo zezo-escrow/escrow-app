@@ -112,6 +112,11 @@ window.I18N = {"en":{"أسماء السيرفرات هتتضاف قريب، وب
       "النوع ده اتقفل.": "That type is now off.",
       "النوع ده رجع شغال.": "That type is back on.",
       "مش قادرين نحفظ الاختيار.": "We could not save that choice.",
+      "أوردرات تمت": "Completed orders",
+      "شوف الكل ‹": "See all ›",
+      "شوف المزيد": "Show more",
+      "كل الأوردرات اللي اتقفلت.": "All closed orders.",
+      "في أوردرات تانية في صفحة «أوردرات تمت».": "There are more orders on the Completed orders page.",
     },
     tr: {
       "كل الأصناف": "Tümü",
@@ -219,6 +224,11 @@ window.I18N = {"en":{"أسماء السيرفرات هتتضاف قريب، وب
       "النوع ده اتقفل.": "Bu tür kapatıldı.",
       "النوع ده رجع شغال.": "Bu tür yeniden açıldı.",
       "مش قادرين نحفظ الاختيار.": "Seçim kaydedilemedi.",
+      "أوردرات تمت": "Tamamlanan siparişler",
+      "شوف الكل ‹": "Tümünü gör ›",
+      "شوف المزيد": "Daha fazla göster",
+      "كل الأوردرات اللي اتقفلت.": "Kapanan tüm siparişler.",
+      "في أوردرات تانية في صفحة «أوردرات تمت».": "Tamamlanan siparişler sayfasında başka siparişler var.",
     },
   };
   Object.keys(extra).forEach(function (lang) {
