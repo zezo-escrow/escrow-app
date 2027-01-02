@@ -3310,13 +3310,218 @@ const PRIVACY_BODY = `<h1>الخصوصية في Sro Market</h1>
 <h2>التواصل</h2>
 <ul><li>أي سؤال عن بياناتك: من صفحة المساعدة والدعم جوه التطبيق.</li></ul>`;
 
-function pageShell({ title, description, image, url, body }) {
+
+// ===== SEO: عنوان ووصف وكانونيكال وhreflang وبيانات منظمة لكل صفحة =====
+// الصفحات اللي بيتولد لها HTML من السيرفر بتاخد نفس الوسوم من هنا،
+// وصفحات التطبيق (SPA) بتاخدها وقت الطلب بدل ما تكون مكتوبة بإيد في index.html.
+const SEO_LANGS = ['ar', 'en', 'tr'];
+const SEO_PAGES = {
+  '/': {
+    title: 'Sro Market · وساطة سلك وجولد في سيرفرات سيلك رود',
+    desc: 'اشتري وبيع سلك وجولد في سيرفرات سيلك رود بأمان. الوسيط Sro Market يمسك السلك والفلوس لحد ما الصفقة تخلص، عمولة 5% بس، وأسعار محدثة لكل سيرفر.',
+  },
+  '/offers': {
+    title: 'سوق السلك والجولد · أسعار سيرفرات سيلك رود · Sro Market',
+    desc: 'كل إعلانات البيع والشراء للسلك والجولد على سيرفرات سيلك رود في مكان واحد: السعر والكمية واسم البايع، مع وساطة مضمونة من Sro Market.',
+  },
+  '/market': {
+    title: 'سوق السلك والجولد · أرخص سعر في كل سيرفر · Sro Market',
+    desc: 'أرخص سعر للسلك والجولد في كل سيرفر من سيرفرات سيلك رود، وأحدث الإعلانات، مع وساطة مضمونة وعمولة 5% بس.',
+  },
+  '/faq': {
+    title: 'أسئلة شائعة عن الوساطة · Sro Market',
+    desc: 'إزاي الوساطة في Sro Market بتشتغل: مين بيمسك السلك والفلوس، العمولة كام، وإيه اللي يحصل لو حصل خلاف على أوردر.',
+  },
+  '/about': {
+    title: 'عن Sro Market · وساطة سيرفرات سيلك رود',
+    desc: 'Sro Market تطبيق وساطة لسيرفرات سيلك رود: بيقفل السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا، وياخد 5% بس على كل أوردر.',
+  },
+  '/agreement': {
+    title: 'اتفاقية الاستخدام · Sro Market',
+    desc: 'شروط استخدام Sro Market: مسؤوليات البايع والمشتري والوسيط، والعمولة، والحالات اللي بيتلغى فيها الأوردر.',
+  },
+  '/reviews': {
+    title: 'تقييمات المستخدمين · Sro Market',
+    desc: 'تقييمات اللي اشتروا وباعوا على Sro Market، وسمعة كل بايع من صفقاته المكتملة.',
+  },
+  '/login': {
+    title: 'تسجيل الدخول · Sro Market',
+    desc: 'ادخل على حسابك في Sro Market تتابع أوردراتك وإعلاناتك وإشعاراتك.',
+  },
+  '/register': {
+    title: 'إنشاء حساب جديد · Sro Market',
+    desc: 'اعمل حساب على Sro Market وانشر إعلانك أو اشتري سلك وجولد بوساطة مضمونة.',
+  },
+};
+// صفحات محتاجة تسجيل دخول أو مالهاش قيمة في البحث: بنقول للزاحف مايفهرسها.
+const SEO_NOINDEX = ['/myorders', '/new', '/myads', '/notices', '/settings', '/finished-orders', '/account', '/favorites', '/support', '/suggest', '/track', '/reset-password', '/stats'];
+
+function xmlEscape(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+function jsonLdTag(obj) {
+  // قوس < بيتقفل عشان ما يقفلش السكربت لو الاسم فيه حاجة غريبة.
+  return `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
+}
+
+function orgJsonLd(base) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'Sro Market',
+    alternateName: ['SRO MARKET', 'SroMarket'],
+    url: `${base}/`,
+    logo: `${base}/icon-512.png`,
+    image: `${base}/og.png`,
+    description: 'تطبيق وساطة لسيرفرات سيلك رود: بيقفل السلك والفلوس عند الوسيط لحد ما الصفقة تخلص.',
+    areaServed: 'EG',
+    knowsLanguage: ['ar', 'en', 'tr'],
+  };
+}
+
+function websiteJsonLd(base) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'Sro Market',
+    url: `${base}/`,
+    inLanguage: 'ar',
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: { '@type': 'EntryPoint', urlTemplate: `${base}/offers?q={search_term_string}` },
+      'query-input': 'required name=search_term_string',
+    },
+  };
+}
+
+function breadcrumbJsonLd(base, items) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: item.name,
+      item: item.path ? `${base}${item.path}` : undefined,
+    })),
+  };
+}
+
+function seoHead(req, pathname, opts) {
+  const o = opts || {};
+  const base = siteBase(req);
+  const clean = String(pathname || '/').replace(/\/+$/, '') || '/';
+  const page = SEO_PAGES[clean] || null;
+  const noindex = o.noindex != null ? o.noindex : (!page || SEO_NOINDEX.includes(clean));
+  const title = o.title || (page && page.title) || 'Sro Market · وساطة سيرفرات سيلك رود';
+  const desc = o.desc || (page && page.desc) || 'Sro Market تطبيق وساطة لسيرفرات سيلك رود: الوسيط يمسك السلك والفلوس لحد ما الصفقة تخلص، عمولة 5% بس.';
+  const canonical = o.canonical || `${base}${clean === '/' ? '/' : clean}`;
+  const image = o.image || `${base}/og.png`;
+  const tags = [];
+  tags.push(`<title>${escHtml(title)}</title>`);
+  tags.push(`<meta name="description" content="${escHtml(desc)}" />`);
+  tags.push(noindex
+    ? '<meta name="robots" content="noindex,follow" />'
+    : '<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />');
+  tags.push(`<link rel="canonical" href="${escHtml(canonical)}" />`);
+  if (!noindex && o.alternates !== false) {
+    tags.push(`<link rel="alternate" hreflang="ar" href="${escHtml(canonical)}" />`);
+    tags.push(`<link rel="alternate" hreflang="en" href="${escHtml(`${canonical}?lang=en`)}" />`);
+    tags.push(`<link rel="alternate" hreflang="tr" href="${escHtml(`${canonical}?lang=tr`)}" />`);
+    tags.push(`<link rel="alternate" hreflang="x-default" href="${escHtml(canonical)}" />`);
+  }
+  tags.push('<meta property="og:type" content="website" />');
+  tags.push('<meta property="og:site_name" content="Sro Market" />');
+  tags.push(`<meta property="og:title" content="${escHtml(title)}" />`);
+  tags.push(`<meta property="og:description" content="${escHtml(desc)}" />`);
+  tags.push(`<meta property="og:url" content="${escHtml(canonical)}" />`);
+  tags.push(`<meta property="og:image" content="${escHtml(image)}" />`);
+  tags.push('<meta property="og:image:width" content="1200" />');
+  tags.push('<meta property="og:image:height" content="630" />');
+  tags.push('<meta property="og:locale" content="ar_EG" />');
+  tags.push('<meta property="og:locale:alternate" content="en_US" />');
+  tags.push('<meta property="og:locale:alternate" content="tr_TR" />');
+  tags.push('<meta name="twitter:card" content="summary_large_image" />');
+  tags.push(`<meta name="twitter:title" content="${escHtml(title)}" />`);
+  tags.push(`<meta name="twitter:description" content="${escHtml(desc)}" />`);
+  tags.push(`<meta name="twitter:image" content="${escHtml(image)}" />`);
+  const ld = [orgJsonLd(base), websiteJsonLd(base)];
+  if (o.jsonld) ld.push(...[].concat(o.jsonld));
+  if (!noindex && clean !== '/') ld.push(breadcrumbJsonLd(base, [{ name: 'الرئيسية', path: '/' }, { name: title.split(' · ')[0], path: clean === '/' ? '/' : clean }]));
+  for (const item of ld) tags.push(jsonLdTag(item));
+  return tags.join('\n');
+}
+
+// قشرة التطبيق (SPA): بنقرا index.html مرة وبنحط مكان العلامة الوسوم اللي تخص الصفحة.
+let spaTemplate = { mtime: 0, pre: '', post: '' };
+function spaShell(req, pathname, searchParams) {
+  const file = path.join(publicDir, 'index.html');
+  const st = fs.statSync(file);
+  if (spaTemplate.mtime !== st.mtimeMs) {
+    const html = fs.readFileSync(file, 'utf8');
+    const parts = html.split('<!--SEO-->');
+    spaTemplate = { mtime: st.mtimeMs, pre: parts[0], post: parts.slice(1).join('<!--SEO-->') };
+  }
+  const lang = SEO_LANGS.includes(searchParams && searchParams.get('lang')) ? searchParams.get('lang') : 'ar';
+  let pre = spaTemplate.pre;
+  pre = pre.replace('<html lang="ar" dir="rtl">', lang === 'ar' ? '<html lang="ar" dir="rtl">' : `<html lang="${lang}" dir="ltr">`);
+  return `${pre}${seoHead(req, pathname)}${spaTemplate.post}`;
+}
+
+function serveSpa(req, res, pathname, searchParams) {
+  let html = '';
+  try {
+    html = spaShell(req, pathname, searchParams);
+  } catch (error) {
+    res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('shell error');
+    return true;
+  }
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(html);
+  return true;
+}
+
+// ===== خرائط الموقع =====
+async function sendSitemap(req, res, pathname) {
+  const base = siteBase(req);
+  const send = (xml) => {
+    res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=3600' });
+    res.end(xml);
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  if (pathname === '/sitemap.xml') {
+    const kids = ['/sitemap-pages.xml', '/sitemap-ads.xml', '/sitemap-sellers.xml'];
+    return send(`<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${kids.map((k) => `  <sitemap><loc>${base}${k}</loc><lastmod>${today}</lastmod></sitemap>`).join('\n')}\n</sitemapindex>\n`);
+  }
+  if (pathname === '/sitemap-pages.xml') {
+    const pages = ['/', '/offers', '/market', '/faq', '/about', '/agreement', '/privacy', '/reviews'];
+    const rows = pages.map((p) => `  <url><loc>${base}${p}</loc><lastmod>${today}</lastmod><changefreq>${p === '/' || p === '/offers' ? 'daily' : 'monthly'}</changefreq><priority>${p === '/' ? '1.0' : p === '/offers' || p === '/market' ? '0.9' : '0.5'}</priority></url>`).join('\n');
+    return send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows}\n</urlset>\n`);
+  }
+  if (pathname === '/sitemap-ads.xml') {
+    const ads = await all("SELECT id, created_at FROM offers WHERE COALESCE(remaining, amount) > 0 ORDER BY id DESC LIMIT 5000");
+    const rows = ads.map((a) => `  <url><loc>${base}/ad/${a.id}</loc><lastmod>${String(a.created_at || today).slice(0, 10)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`).join('\n');
+    return send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows}\n</urlset>\n`);
+  }
+  const sellers = await all("SELECT DISTINCT u.name FROM users u JOIN offers o ON o.user_id = u.id WHERE COALESCE(o.remaining, o.amount) > 0 AND u.deleted_at IS NULL ORDER BY u.name LIMIT 5000");
+  const rows = sellers.map((u) => `  <url><loc>${base}/u/${encodeURIComponent(u.name)}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`).join('\n');
+  return send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows}\n</urlset>\n`);
+}
+
+function pageShell({ title, description, image, url, body, jsonld }) {
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>${escHtml(title)}</title>
 <meta name="description" content="${escHtml(description)}" />
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
+<link rel="canonical" href="${escHtml(url)}" />
+<link rel="alternate" hreflang="ar" href="${escHtml(url)}" />
+<link rel="alternate" hreflang="x-default" href="${escHtml(url)}" />
+${(jsonld || []).map((item) => jsonLdTag(item)).join('\n')}
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Sro Market" />
 <meta property="og:title" content="${escHtml(title)}" />
@@ -3413,7 +3618,24 @@ async function servePublicPage(req, res, pathname) {
       <div style="margin-top:8px">${copyBtn}</div>
       <a class="ghost" href="/market">شوف باقي السوق</a>
     </div>${copyScript}`;
-    return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/ad/${row.id}`, body })) || true;
+    const adLd = [{
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: `${adItem === 'gold' ? 'جولد' : 'سلك'} سيلك رود · ${row.server}`,
+      description,
+      category: 'ألعاب أونلاين · عملات داخل اللعبة',
+      brand: { '@type': 'Brand', name: 'Sro Market' },
+      offers: {
+        '@type': 'Offer',
+        url: `${base}/ad/${row.id}`,
+        price: String(unitUsd || unit),
+        priceCurrency: unitUsd ? 'USD' : 'EGP',
+        availability: 'https://schema.org/InStock',
+        itemCondition: 'https://schema.org/NewCondition',
+        seller: { '@type': 'Person', name: row.owner_name },
+      },
+    }, breadcrumbJsonLd(base, [{ name: 'الرئيسية', path: '/' }, { name: 'السوق', path: '/market' }, { name: row.server, path: `/market` }, { name: `إعلان #${row.id}`, path: `/ad/${row.id}` }])];
+    return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/ad/${row.id}`, body, jsonld: adLd })) || true;
   }
 
   if (userMatch) {
@@ -3452,7 +3674,17 @@ async function servePublicPage(req, res, pathname) {
     </div>
     <h2>إعلاناته</h2>
     <div class="card">${list}</div>${copyScript}`;
-    return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/u/${encodeURIComponent(owner.name)}`, body })) || true;
+    const uLd = [{
+      '@context': 'https://schema.org',
+      '@type': 'ProfilePage',
+      mainEntity: {
+        '@type': 'Person',
+        name: owner.name,
+        url: `${base}/u/${encodeURIComponent(owner.name)}`,
+        ...(rateCount ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: String(rateAvg), reviewCount: String(rateCount) } } : {}),
+      },
+    }, breadcrumbJsonLd(base, [{ name: 'الرئيسية', path: '/' }, { name: 'السوق', path: '/market' }, { name: owner.name, path: `/u/${encodeURIComponent(owner.name)}` }])];
+    return send(200, pageShell({ title, description, image: `${base}/og.png`, url: `${base}/u/${encodeURIComponent(owner.name)}`, body, jsonld: uLd })) || true;
   }
 
   const receiptMatch = pathname.match(/^\/r\/([A-Za-z0-9\-]+)\/?$/);
@@ -3542,12 +3774,23 @@ async function servePublicPage(req, res, pathname) {
     <div class="card">${serverRows}</div>
     <h2>أحدث الإعلانات</h2>
     <div class="card">${adRows || '<div class="empty">مفيش إعلانات لسه.</div>'}</div>${copyScript}`;
+    const mkLd = [breadcrumbJsonLd(base, [{ name: 'الرئيسية', path: '/' }, { name: 'السوق', path: '/market' }])];
+    if (latest.length) {
+      mkLd.push({
+        '@context': 'https://schema.org',
+        '@type': 'ItemList',
+        name: 'أحدث إعلانات السلك والجولد',
+        numberOfItems: latest.length,
+        itemListElement: latest.slice(0, 20).map((o, i) => ({ '@type': 'ListItem', position: i + 1, url: `${base}/ad/${o.id}`, name: `${o.kind === 'sell' ? 'بيع' : 'شراء'} ${itemLabel(itemOf(o.item))} · ${o.server}` })),
+      });
+    }
     return send(200, pageShell({
-      title: 'سوق السلك · Sro Market',
-      description: 'أفضل أسعار السلك في سيرفرات Silkroad مع وساطة مضمونة.',
+      title: 'سوق السلك والجولد · أرخص سعر في كل سيرفر · Sro Market',
+      description: 'أرخص سعر للسلك والجولد في كل سيرفر من سيرفرات سيلك رود، وأحدث الإعلانات، مع وساطة مضمونة وعمولة 5% بس.',
       image: `${base}/og.png`,
       url: `${base}/market`,
       body,
+      jsonld: mkLd,
     })) || true;
   }
 
@@ -3562,14 +3805,20 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (url.pathname.startsWith('/uploads/') && serveUpload(res, url.pathname)) return;
+    if (url.pathname === '/sitemap.xml' || url.pathname === '/sitemap-pages.xml' || url.pathname === '/sitemap-ads.xml' || url.pathname === '/sitemap-sellers.xml') {
+      await sendSitemap(req, res, url.pathname);
+      return;
+    }
     if (await servePublicPage(req, res, url.pathname)) return;
+    // صفحات التطبيق بتتخدم بنفس الهيدر بس بوسوم الصفحة الصح (عنوان/وصف/كانونيكال/hreflang/JSON-LD).
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      serveSpa(req, res, '/', url.searchParams);
+      return;
+    }
     if (serveStatic(req, res, url.pathname)) return;
-    // أي مسار تاني من غير امتداد ملف = صفحة جوه التطبيق (SPA)، بنخدم index.html
-    // عشان الريفريش على /myorders أو /order/12 يفضل في نفس الصفحة.
-    if (!path.extname(url.pathname) && url.pathname !== '/') {
-      const index = path.join(publicDir, 'index.html');
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      fs.createReadStream(index).pipe(res);
+    // أي مسار تاني من غير امتداد ملف = صفحة جوه التطبيق (SPA).
+    if (!path.extname(url.pathname)) {
+      serveSpa(req, res, url.pathname, url.searchParams);
       return;
     }
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
