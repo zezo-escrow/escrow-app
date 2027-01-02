@@ -986,3 +986,8 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
   #offerForm > .photo-pick .photo-preview { width: 96px; height: 96px; }
   #offerForm > .actions { margin-top: 4px; }
 }
+
+@media (min-width: 900px) {
+  #offerForm select { width: 100%; }
+  #offerForm > .photo-pick { display: flex; align-items: center; gap: 10px; justify-content: flex-start; }
+}
