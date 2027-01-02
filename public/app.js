@@ -981,7 +981,9 @@ function adminStatsView() {
     <section class="info-card">
       <h3 class="info-title">التواصل مع الوسيط</h3>
       <p class="info-note">اللي تكتبه هنا بيظهر على الرئيسية وصفحة المساعدة وصفحة كل أوردر. سيب أي خانة فاضية وخلاص.</p>
-      <div class="field"><label for="supHours">ساعات العمل</label><input id="supHours" maxlength="120" placeholder="مثال: كل يوم من 4 العصر لـ12 بالليل" value="${esc((state.pub && state.pub.supportHours) || '')}" /></div>
+      <div class="field"><label for="supHoursFrom">ساعات العمل — من</label><input id="supHoursFrom" type="time" value="${esc(((state.pub && state.pub.supportHours) || '').split('-')[0] || '13:00')}" /></div>
+      <div class="field"><label for="supHoursTo">ساعات العمل — لـ</label><input id="supHoursTo" type="time" value="${esc(((state.pub && state.pub.supportHours) || '').split('-')[1] || '22:00')}" /></div>
+      <p class="info-note">التوقيت بتوقيت مصر (القاهرة). الزائر من بره مصر هيشوفها محوّلة لتوقيته هو كمان.</p>
       <div class="field"><label for="supDiscord">لينك دعوة الديسكورد</label><input id="supDiscord" dir="ltr" maxlength="200" placeholder="https://discord.gg/xxxx" value="${esc((state.pub && state.pub.supportDiscord) || '')}" /></div>
       <div class="actions"><button class="btn primary" data-save-contact="1">احفظ بيانات التواصل</button></div>
     </section>
@@ -2041,7 +2043,7 @@ function orderView() {
     <h2>أوردر ${esc(order.code)}</h2>
     <p class="code" dir="ltr">${esc(order.code)}</p>
     <p class="muted">${esc(kindLabel(order.kind, order.item))} · ${esc(order.server)} · اتفتح ${dayOf(order.createdAt)}</p>
-    ${(state.pub && (state.pub.supportDiscord || state.pub.supportHours)) ? `<p class="muted">${state.pub.supportHours ? `ساعات العمل: ${esc(state.pub.supportHours)}` : ''}${state.pub.supportHours && state.pub.supportDiscord ? ' · ' : ''}${state.pub.supportDiscord ? `<a href="${esc(state.pub.supportDiscord)}" target="_blank" rel="noopener">ديسكورد الوسيط</a>` : ''}</p>` : ''}
+    ${(state.pub && (state.pub.supportDiscord || state.pub.supportHours)) ? `<div class="muted">${hoursHtml()}${state.pub.supportDiscord ? `<p class="muted"><a href="${esc(state.pub.supportDiscord)}" target="_blank" rel="noopener">ديسكورد الوسيط</a></p>` : ''}</div>` : ''}
     <ol class="steps">
       ${order.status === 'canceled'
         ? '<li class="done"><span class="dot"></span><span>الأوردر ملغي</span></li>'
@@ -2711,6 +2713,30 @@ async function loadPublicStats() {
   try { state.pub = await api('/api/public-stats'); } catch (error) { state.pub = null; }
 }
 
+// ساعات العمل بتتخزن "13:00-22:00" بتوقيت مصر، وبتتعرض بتوقيت الزائر كمان لو هو في بلد تانية.
+function hoursHtml() {
+  const raw = String((state.pub || {}).supportHours || '').trim();
+  if (!raw) return '';
+  const m = raw.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+  const label = state.lang === 'ar' ? 'ساعات العمل' : state.lang === 'tr' ? 'Çalışma saatleri' : 'Working hours';
+  if (!m) return `<p class="info-line">${label}: <b>${esc(raw)}</b></p>`;
+  const loc = state.lang === 'ar' ? 'ar-EG' : state.lang === 'tr' ? 'tr-TR' : 'en-GB';
+  const fmt = (h, mi, tz) => {
+    try {
+      return new Intl.DateTimeFormat(loc, { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz })
+        .format(new Date(Date.UTC(2027, 0, 1, Number(h), Number(mi))));
+    } catch (error) { return `${h}:${mi}`; }
+  };
+  const cairo = `${fmt(m[1], m[2], 'Africa/Cairo')} - ${fmt(m[3], m[4], 'Africa/Cairo')}`;
+  let deviceTz = 'Africa/Cairo';
+  try { deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Cairo'; } catch (error) {}
+  const egyptLabel = state.lang === 'ar' ? 'بتوقيت مصر' : state.lang === 'tr' ? 'Mısır saati' : 'Egypt time';
+  if (deviceTz === 'Africa/Cairo') return `<p class="info-line">${label}: <b>${cairo}</b> ${egyptLabel}</p>`;
+  const local = `${fmt(m[1], m[2], deviceTz)} - ${fmt(m[3], m[4], deviceTz)}`;
+  const yourLabel = state.lang === 'ar' ? 'بتوقيتك' : state.lang === 'tr' ? 'sizin saatinizle' : 'your time';
+  return `<p class="info-line">${label}: <b>${cairo}</b> ${egyptLabel} · ${local} ${yourLabel}</p>`;
+}
+
 // التواصل مع الوسيط: بيظهر بس لما يكون فيه حاجة متظبطة، مفيش لينكات ميتة.
 function contactBlock() {
   const pub = state.pub || {};
@@ -2719,7 +2745,7 @@ function contactBlock() {
   if (!hours && !discord) return '';
   return `<section class="info-card">
     <h3 class="info-title">كلّم الوسيط قبل ما تبدأ</h3>
-    ${hours ? `<p class="info-line">ساعات العمل: <b>${esc(hours)}</b></p>` : ''}
+    ${hoursHtml()}
     ${discord ? `<p class="info-note">عندك سؤال قبل ما تعمل حساب؟ اسأل على سيرفر الديسكورد الرسمي.</p>
     <div class="actions"><a class="btn primary" href="${esc(discord)}" target="_blank" rel="noopener">افتح ديسكورد Sro Market</a></div>` : ''}
   </section>`;
@@ -4594,7 +4620,9 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (target.dataset.saveContact) {
-    const supportHours = document.getElementById('supHours')?.value || '';
+    const from = document.getElementById('supHoursFrom')?.value || '';
+    const to = document.getElementById('supHoursTo')?.value || '';
+    const supportHours = (from && to) ? `${from}-${to}` : '';
     const supportDiscord = document.getElementById('supDiscord')?.value || '';
     try {
       const res = await api('/api/settings', { method: 'POST', body: { feePct: state.feePct, supportHours, supportDiscord } });
