@@ -1602,7 +1602,21 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const lastNoticeKind = unread.last_kind || null;
     const lastNoticeId = Number(unread.last_id || 0);
     const latest = await prep('SELECT id, kind, body FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(user.id);
-    const payload = { requests: incoming, notices: noticeCount, lastNotice, lastNoticeKind, lastNoticeId, latestNotice: latest ? { id: latest.id, kind: latest.kind, body: latest.body } : null };
+    // نفس نص الإشعار اللي جوه التطبيق، جاهز للإشعار اللي على الموبايل.
+    const NOTICE_TITLES = {
+      order_request: 'طلب أوردر جديد على إعلانك',
+      order_request_sent: 'طلبك اتبعت',
+      order_rejected: 'طلبك اترفض',
+      admin_order_request: 'طلب أوردر جديد في السوق',
+      middle: 'أوردر مستني وساطتك',
+      order_open: 'أوردر جديد اتفتح',
+      order_status: 'تحديث على أوردر',
+      warn: 'رسالة من المسؤول',
+      info: 'تحديث على حسابك',
+    };
+    const notifyTitle = lastNotice ? (NOTICE_TITLES[lastNoticeKind] || 'تحديث على حسابك') : 'تحديث على حسابك';
+    const notifyBody = (lastNotice && String(lastNotice).trim()) ? String(lastNotice) : (latest && latest.body ? String(latest.body) : 'افتح التطبيق تشوف الجديد.');
+    const payload = { requests: incoming, notices: noticeCount, lastNotice, lastNoticeKind, lastNoticeId, notifyTitle, notifyBody, latestNotice: latest ? { id: latest.id, kind: latest.kind, body: latest.body } : null };
     if (!can(user, 'orders')) return json(res, 200, { pending: 0, orders: [], ...payload });
     const rows = await prep(`${orderSelect} WHERE o.middle_id = ? AND o.middle_seen = 0 AND o.status NOT IN ('done','canceled') ORDER BY o.id DESC LIMIT 20`).all(user.id);
     return json(res, 200, { pending: rows.length, orders: rows.map(orderView), ...payload });
