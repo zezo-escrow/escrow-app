@@ -353,6 +353,12 @@ async function initDb() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_on INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending TEXT');
+  await pool.query(`CREATE TABLE IF NOT EXISTS totp_events (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    ts TEXT NOT NULL,
+    event TEXT NOT NULL
+  )`);
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_ref_code_key ON users (lower(ref_code)) WHERE ref_code IS NOT NULL');
   await pool.query(`CREATE TABLE IF NOT EXISTS order_transfers (
     id SERIAL PRIMARY KEY,
@@ -995,6 +1001,10 @@ function setTrustCookie(res, token) {
   res.setHeader('set-cookie', `tfa=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * TRUST_DAYS}${process.env.COOKIE_SECURE === '0' ? '' : '; Secure'}`);
 }
 
+async function logTotp(userId, event) {
+  try { await prep('INSERT INTO totp_events(user_id, ts, event) VALUES(?,?,?)').run(userId, now(), String(event).slice(0, 160)); } catch (e) {}
+}
+
 async function trustDevice(res, req, userId) {
   const token = crypto.randomBytes(32).toString('hex');
   await prep('INSERT INTO trusted_devices(user_id, token_hash, user_agent, created_at, expires_at) VALUES(?,?,?,?,?)')
@@ -1456,6 +1466,7 @@ async function handleApi(req, res, pathname) {
     // المفتاح الجديد بيتحفظ كـ«معلّق» لحد ما الكود يتأكد. ممنوع أي إعداد جديد يقفل
     // تحقق شغال بالفعل: كان ده بيطفي الحماية لمجرد إن حد دوس «شغّل التحقق» تاني.
     await prep('UPDATE users SET totp_pending = ? WHERE id = ?').run(secret, user.id);
+    await logTotp(user.id, 'setup: pending stored');
     const label = encodeURIComponent(`Sro Market:${user.name}`);
     return json(res, 200, {
       secret,
@@ -1469,11 +1480,15 @@ async function handleApi(req, res, pathname) {
     const row = await prep('SELECT totp_secret, totp_pending FROM users WHERE id = ?').get(user.id);
     const candidate = row && (row.totp_pending || row.totp_secret);
     if (!candidate) return json(res, 400, { error: 'ابدأ إعداد الـ2FA الأول.' });
-    if (!totpVerify(candidate, body.code)) return json(res, 400, { error: 'الكود غلط. اتأكد من الساعة في موبايلك وجرب تاني.' });
+    if (!totpVerify(candidate, body.code)) {
+      await logTotp(user.id, `enable: code rejected (${row.totp_pending ? 'pending' : 'saved'} secret)`);
+      return json(res, 400, { error: 'الكود غلط. اتأكد من الساعة في موبايلك وجرب تاني.' });
+    }
     await prep('UPDATE users SET totp_secret = ?, totp_pending = NULL, totp_on = 1 WHERE id = ?').run(candidate, user.id);
     // التحقق اتشغّل من جديد: كل الأجهزة القديمة لازم تسأل عن الكود تاني، والجهاز ده بس يفضل موثوق.
     await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(user.id);
     await trustDevice(res, req, user.id).catch(() => {});
+    await logTotp(user.id, 'enable: stored totp_on=1');
     return json(res, 200, { ok: true, totpOn: true });
   }
 
@@ -1484,6 +1499,7 @@ async function handleApi(req, res, pathname) {
     if (!row || !checkPassword(String(body.password || ''), row.pass_hash)) return json(res, 400, { error: 'الباسورد غلط.' });
     await prep('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_pending = NULL WHERE id = ?').run(user.id);
     await prep('DELETE FROM trusted_devices WHERE user_id = ?').run(user.id);
+    await logTotp(user.id, 'disable: totp_on=0');
     res.setHeader('set-cookie', 'tfa=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
     return json(res, 200, { ok: true, totpOn: false });
   }
@@ -1536,10 +1552,25 @@ async function handleApi(req, res, pathname) {
     const notices = user
       ? await prep('SELECT id, kind, body, ref, created_at, read_at FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id)
       : [];
+    // للمسؤول بس: القيم المتخزنة فعلًا في الصف، عشان الحالة تتحسم من الداتا مش من التخمين.
+    let totpDebug = null;
+    if (user && user.role === 'admin') {
+      const row = await prep('SELECT totp_on, totp_secret, totp_pending FROM users WHERE id = ?').get(user.id);
+      const dev = await prep('SELECT COUNT(*) AS n FROM trusted_devices WHERE user_id = ?').get(user.id);
+      const events = await prep('SELECT ts, event FROM totp_events WHERE user_id = ? ORDER BY id DESC LIMIT 6').all(user.id).catch(() => []);
+      totpDebug = {
+        on: Number(row && row.totp_on) === 1,
+        secret: !!(row && row.totp_secret),
+        pending: !!(row && row.totp_pending),
+        devices: Number((dev && dev.n) || 0),
+        events: (events || []).map((e) => `${String(e.ts).slice(11, 19)} ${e.event}`),
+      };
+    }
     return json(res, 200, {
       user,
       feePct: Number(await getSetting('fee_pct', '5')),
       totpOn: !!(user && Number(user.totp_on) === 1),
+      totpDebug,
       notices: notices.map((n) => ({ id: n.id, kind: n.kind, body: n.body, ref: n.ref || null, createdAt: n.created_at, readAt: n.read_at })),
     });
   }
