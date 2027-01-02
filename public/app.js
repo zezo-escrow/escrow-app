@@ -79,7 +79,7 @@ const silk = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang =
 const itemOf = (value) => (value === 'gold' ? 'gold' : 'silk');
 const itemLabel = (item) => (itemOf(item) === 'gold' ? (state.lang === 'ar' ? 'جولد' : 'gold') : (state.lang === 'ar' ? 'سلك' : 'silk'));
 const perLabel = (item) => (itemOf(item) === 'gold' ? '1b' : '1k');
-const qtyStep = (item) => (itemOf(item) === 'gold' ? 100 : 1000);
+const qtyStep = (item) => (itemOf(item) === 'gold' ? 100 : 1);
 const qtyText = (item, value, withUnit = true) => {
   const n = Number(value) || 0;
   if (itemOf(item) === 'gold') {
@@ -120,6 +120,28 @@ const THEMES = [
   { key: 'dark', label: 'غامق' },
   { key: 'light', label: 'فاتح' },
 ];
+
+const PERM_CAPS = {
+  full: ['orders', 'ads', 'settings', 'accounts', 'accounts_admin', 'support'],
+  full_nodel: ['orders', 'ads', 'settings', 'accounts', 'support'],
+  middle: ['orders'],
+  support: ['accounts', 'support'],
+};
+const PERM_LABELS = {
+  full: 'صلاحية كاملة',
+  full_nodel: 'كاملة بدون حذف الحسابات',
+  middle: 'وساطة فقط',
+  support: 'دعم فني',
+};
+function myPerm() {
+  const me = state.me;
+  if (!me || me.role !== 'middle') return null;
+  return PERM_CAPS[me.perm] ? me.perm : 'full';
+}
+function canDo(cap) {
+  const p = myPerm();
+  return !!p && (PERM_CAPS[p] || []).includes(cap);
+}
 
 function dict() {
   return (window.I18N && window.I18N[state.lang]) || null;
@@ -410,7 +432,7 @@ function unitOf(offer) {
 }
 
 function orderUnitOf(item) {
-  if (itemOf(item) !== 'gold') return 'k';
+  if (itemOf(item) !== 'gold') return 'u';
   return state.orderUnit === 'm' ? 'm' : 'b';
 }
 
@@ -418,13 +440,13 @@ function qtyToAmount(item, value, unit) {
   const n = Number(value);
   if (!Number.isFinite(n)) return NaN;
   if (itemOf(item) === 'gold') return Math.round(n * (unit === 'm' ? 1 : 1000));
-  return Math.round(n * 1000);
+  return Math.round(n);
 }
 
 function amountToQty(item, amount, unit) {
   if (!amount) return '';
   if (itemOf(item) === 'gold') return String(unit === 'm' ? amount : Math.round(amount / 10) / 100);
-  return String(Math.round(amount / 1000));
+  return String(Math.round(amount));
 }
 
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
@@ -778,7 +800,7 @@ function adminUsersView() {
         <div class="acct-head">
           <span class="avatar small">${esc((u.name || '?').trim().charAt(0).toUpperCase())}</span>
           <div class="acct-main">
-            <b>${esc(u.name)}${isAdmin ? ' <span class="acct-role">مسؤول</span>' : ''}</b>
+            <b>${esc(u.name)}${isAdmin ? ` <span class="acct-role">${esc(PERM_LABELS[u.perm] || PERM_LABELS.full)}</span>` : ''}</b>
             <span class="muted">${u.ads} إعلان · ${u.orders} أوردر</span>
           </div>
         </div>
@@ -793,15 +815,18 @@ function adminUsersView() {
             <button class="btn small ghost" type="button" data-cancel-delete="1">إلغاء</button>
           </div>
         </form>` : ''}
-        ${isAdmin && u.id !== state.me?.id ? `<div class="acct-actions">
-          <button class="btn small ghost" data-remove-admin="${u.id}">شيل صلاحية المسؤول</button>
+        ${isAdmin && canDo('accounts_admin') ? `<div class="perm-pick">
+          <span class="perm-label">صلاحية الحساب</span>
+          <div class="seg small perm-seg">
+            ${['full', 'full_nodel', 'middle', 'support'].map((p) => `<button type="button" class="${(u.perm || 'full') === p ? 'on' : ''}" data-set-perm="${p}" data-perm-user="${u.id}">${esc(PERM_LABELS[p])}</button>`).join('')}
+          </div>
+          ${u.id !== state.me?.id ? `<button class="btn small ghost" data-remove-admin="${u.id}">شيل صلاحية المسؤول</button>` : ''}
         </div>` : ''}
         ${isAdmin ? '' : `<div class="acct-actions">
           <button class="btn small" data-warn-user="${u.id}">تحذير</button>
           <button class="btn small" data-block-user="${u.id}" data-blocked="${u.blockedAds ? '1' : '0'}">${u.blockedAds ? 'اسمح بالإعلانات' : 'منع الإعلانات'}</button>
           <button class="btn small danger" data-suspend-user="${u.id}" data-suspended="${u.suspended ? '1' : '0'}">${u.suspended ? 'رجّعه' : 'وقف الحساب'}</button>
           <button class="btn small ghost" data-note-user="${u.id}">ملاحظة</button>
-          <button class="btn small" data-make-admin="${u.id}">خليه مسؤول</button>
           <button class="btn small ghost" data-delete-user="${u.id}">امسح الحساب</button>
           ${u.warnCount ? `<button class="btn small ghost" data-clear-warns="${u.id}">مسح التحذيرات</button>` : ''}
         </div>`}
@@ -1068,14 +1093,14 @@ function menuView() {
       ${menuRow('myads', 'doc', 'إعلاناتي', 'الكمية الفاضلة وإيقاف وتعديل')}
       ${menuRow('notices', 'bell', 'الإشعارات', (state.alerts?.notices || 0) ? `${state.alerts.notices} جديد` : 'كل اللي حصل على حسابك')}
       ${menuRow('favorites', 'heart', 'المفضلة', (state.favoriteIds || []).length ? `${state.favoriteIds.length} إعلان محفوظ` : 'الإعلانات اللي حفظتها')}
-      ${state.me?.role === 'middle' ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
-      ${state.me?.role === 'middle' ? menuRow('adminsuggestions', 'star', 'المقترحات', 'أفكار المستخدمين للتطبيق') : ''}
-      ${state.me?.role === 'middle' ? menuRow('admindisputes', 'doc', 'النزاعات', 'أوردرات موقوفة لحد ما تحلها') : ''}
-      ${state.me?.role === 'middle' ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
-      ${state.me?.role === 'middle' ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
-      ${state.me?.role === 'middle' ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
+      ${canDo('settings') ? menuRow('adminstats', 'doc', 'أرقام التطبيق', 'تداول، عمولات، أفضل السيرفرات') : ''}
+      ${canDo('support') ? menuRow('adminsuggestions', 'star', 'المقترحات', 'أفكار المستخدمين للتطبيق') : ''}
+      ${canDo('orders') ? menuRow('admindisputes', 'doc', 'النزاعات', 'أوردرات موقوفة لحد ما تحلها') : ''}
+      ${canDo('support') ? menuRow('adminreports', 'help', 'البلاغات', 'بلاغات المستخدمين عن الإعلانات') : ''}
+      ${canDo('accounts') ? menuRow('adminusers', 'user', 'إدارة الحسابات', 'تحذير، منع إعلانات، إيقاف حساب') : ''}
+      ${canDo('settings') ? menuRow('adminservers', 'server', 'إدارة السيرفرات', 'ضيف أو شيل أو خفّي سيرفر') : ''}
       ${menuRow('faq', 'help', 'الأسئلة الشائعة', 'أهم 10 أسئلة عن الصفقة')}
-      ${state.me?.role === 'middle' ? menuRow('stats', 'doc', 'أرقام السوق', 'تداول وعمولات وإعلانات') : ''}
+      ${canDo('settings') ? menuRow('stats', 'doc', 'أرقام السوق', 'تداول وعمولات وإعلانات') : ''}
       ${menuRow('about', 'star', 'عن التطبيق', 'الإصدار والعمولة والتواصل')}
       ${menuRow('privacy', 'doc', 'سياسة الخصوصية', 'بياناتك ومين بيشوفها')}
       ${menuRow('agreement', 'doc', 'اتفاقية الاستخدام', 'شروط المعاملة ومسؤولية كل طرف')}
@@ -1097,7 +1122,7 @@ function accountView() {
         : `<span class="avatar lg">${esc(initial)}</span>`}
       <div class="profile-meta">
         <strong>${esc(name)}</strong>
-        <span class="profile-badge">${middle ? 'وسيط مسؤول' : 'مستخدم'}</span>
+        <span class="profile-badge">${middle ? esc(PERM_LABELS[myPerm()] || PERM_LABELS.full) : 'مستخدم'}</span>
         <div class="photo-actions">
           <label class="btn small" for="avatarInput">${state.me?.photoUrl ? 'غيّر الصورة' : 'حط صورة'}</label>
           <input id="avatarInput" type="file" accept="image/*" hidden />
@@ -1115,6 +1140,7 @@ function accountView() {
     </div>
     <div class="card static rows">
       ${menuRow('myorders', 'doc', 'أوردراتي', 'كل الأوردرات اللي ليك فيها')}
+      ${myPerm() ? `<div class="fact-line"><span>صلاحيتك</span><b>${esc(PERM_LABELS[myPerm()])}</b></div>` : ''}
       ${menuRow('settings', 'gear', 'الإعدادات وكلمة المرور', 'غيّر الباسورد والعمولة')}
     </div>
     <div class="actions"><button class="btn" data-logout="1">تسجيل الخروج</button></div>`;
@@ -1349,9 +1375,9 @@ function newOfferView() {
         ? `<select id="server" name="server" required>${state.servers.map((name) => `<option value="${esc(name)}" ${edit && edit.server === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>`
         : `<input id="server" name="server" placeholder="اكتب اسم السيرفر" value="${esc(edit ? edit.server : '')}" required />`}</div>
       <div class="field" id="silkQtyField" ${formItem === 'gold' ? 'hidden' : ''}><label for="amount">${edit ? 'الكمية المتاحة' : 'الكمية'} ${formItem === 'gold' ? '' : '، سلك'}</label>
-        <input id="amount" name="amount" inputmode="numeric" step="1000" placeholder="1000 · 2000 · 3000" value="${edit && formItem === 'silk' ? availableOf(edit) : ''}" />
-        <p class="info-note">مضاعفات 1k بس: 1k، 2k، 3k وهكذا.</p>
-        <p class="error" id="amountHint" hidden>الكمية لازم تكون مضاعفات 1k (1000، 2000، 3000...).</p>
+        <input id="amount" name="amount" inputmode="numeric" step="1" placeholder="1000 · 2000 · 500" value="${edit && formItem === 'silk' ? availableOf(edit) : ''}" />
+        <p class="info-note">اكتب الكمية بالسلك زي ما هي: 500، 1000، 2500… وأي رقم صحيح.</p>
+        <p class="error" id="amountHint" hidden>الكمية لازم تكون رقم صحيح بالسلك (1 أو أكتر).</p>
       </div>
       <div class="field" id="goldQtyField" ${formItem === 'gold' ? '' : 'hidden'}>
         <label for="amountGold">${edit ? 'الكمية المتاحة' : 'الكمية'}، جولد</label>
@@ -1583,15 +1609,15 @@ function offerView() {
         <div class="field">
           <label for="orderQty">عايز كام؟ <span class="muted">· المتاح ${qtyText(oItem, available)}</span></label>
           <div class="qty-pair">
-            <input id="orderQty" inputmode="decimal" placeholder="${oItem === 'gold' ? '100' : '1'}" value="${orderQtyValue(oItem, available)}" />
-            <div class="seg small" id="orderUnitSeg">
-              ${oItem === 'gold'
-                ? `<button type="button" data-order-unit="m" class="${orderUnitOf(oItem) === 'm' ? 'on' : ''}">m</button><button type="button" data-order-unit="b" class="${orderUnitOf(oItem) === 'b' ? 'on' : ''}">b</button>`
-                : `<button type="button" data-order-unit="k" class="on">k</button>`}
-            </div>
+            <input id="orderQty" inputmode="${oItem === 'gold' ? 'decimal' : 'numeric'}" placeholder="${oItem === 'gold' ? '100' : '1000'}" value="${orderQtyValue(oItem, available)}" />
+            ${oItem === 'gold'
+              ? `<div class="seg small" id="orderUnitSeg">
+                  <button type="button" data-order-unit="m" class="${orderUnitOf(oItem) === 'm' ? 'on' : ''}">m</button><button type="button" data-order-unit="b" class="${orderUnitOf(oItem) === 'b' ? 'on' : ''}">b</button>
+                </div>`
+              : '<span class="qty-unit">سلك</span>'}
           </div>
           <p class="info-note" id="orderQtyHint"></p>
-          <p class="error" id="orderQtyError" hidden>${oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون مضاعفات 1k ومش أكتر من المتاح.'}</p>
+          <p class="error" id="orderQtyError" hidden>${oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون رقم صحيح بالسلك ومش أكتر من المتاح.'}</p>
         </div>
         <div class="fee-calc" id="orderTotal"></div>
         ${needsAgreement() ? `<div class="note agree-need">
@@ -2331,10 +2357,12 @@ function attachQty() {
     const amount = qtyToAmount(item, box.value, orderUnitOf(item));
     const empty = box.value === '';
     const bad = !empty && (!Number.isFinite(amount) || amount < step || amount % step !== 0 || amount > available);
+    const silkBad = !empty && item !== 'gold' && !/^\d+$/.test(String(box.value).trim());
     const ok = !empty && !bad;
-    box.classList.toggle('bad', bad);
-    if (err) err.hidden = !bad;
-    state.orderQty = ok ? amount : null;
+    const anyBad = bad || silkBad;
+    box.classList.toggle('bad', anyBad);
+    if (err) err.hidden = !anyBad;
+    state.orderQty = ok && !silkBad ? amount : null;
     if (hint) hint.textContent = ok ? `${qtyText(item, amount)} · ${moneyIn(Math.round((amount / 1000) * unit * 100) / 100, cur)}` : '';
     const value = ok ? Math.round((amount / 1000) * unit * 100) / 100 : 0;
     const fee = Math.round((value * feePct) / 100);
@@ -2358,7 +2386,7 @@ function attachAmountGuard() {
   if (!box) return;
   const check = () => {
     const n = Number(box.value);
-    const bad = box.value !== '' && (!Number.isFinite(n) || n < 1000 || n % 1000 !== 0);
+    const bad = box.value !== '' && (!Number.isFinite(n) || n < 1 || !/^\d+$/.test(String(box.value).trim()));
     box.classList.toggle('bad', bad);
     if (hint) hint.hidden = !bad;
     return !bad;
@@ -3329,6 +3357,23 @@ app.addEventListener('click', async (event) => {
     }
     return;
   }
+  if (target.dataset.setPerm) {
+    const userId = Number(target.dataset.permUser);
+    const perm = String(target.dataset.setPerm);
+    if (!userId || !PERM_LABELS[perm]) return;
+    state.busy = true;
+    try {
+      await api('/api/admin/users/role', { method: 'POST', body: { userId, role: 'middle', perm } });
+      await loadAdminUsers();
+      toast('الصلاحية اتغيرت.');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نغير الصلاحية.');
+    } finally {
+      state.busy = false;
+      render();
+    }
+    return;
+  }
   if (target.dataset.makeAdmin) {
     const userId = Number(target.dataset.makeAdmin);
     if (!confirm('تخلي الحساب ده مسؤول؟ هيشوف كل الأوردرات ويقدر يتحكم في السيرفرات والحسابات.')) return;
@@ -3481,7 +3526,7 @@ app.addEventListener('click', async (event) => {
     const offerId = Number(target.dataset.openOrder);
     const qtyBox = document.getElementById('orderQty');
     if (qtyBox && window.__orderQtyOk && !window.__orderQtyOk()) {
-      toast('الكمية لازم تكون مضاعفات الخطوة ومش أكتر من المتاح.');
+      toast(itemOf((state.selectedOffer || {}).item) === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون رقم صحيح بالسلك ومش أكتر من المتاح.');
       return;
     }
     const amount = qtyBox ? Number(state.orderQty || 0) : undefined;
@@ -3820,9 +3865,9 @@ app.addEventListener('submit', async (event) => {
       }
     } else {
       amountValue = Math.round(Number(form.amount.value));
-      if (!Number.isFinite(amountValue) || amountValue < 1000 || amountValue % 1000 !== 0) {
+      if (!Number.isFinite(amountValue) || amountValue < 1 || !/^\d+$/.test(String(form.amount.value).trim())) {
         if (window.__amountOk) window.__amountOk();
-        return toast('الكمية لازم تكون مضاعفات 1k: 1000، 2000، 3000...');
+        return toast('الكمية لازم تكون رقم صحيح بالسلك (1 أو أكتر).');
       }
     }
     const pays = state.payments || [];
