@@ -3970,7 +3970,73 @@ ${(jsonld || []).map((item) => jsonLdTag(item)).join('\n')}
 ${body}
 <p class="foot">اول تطبيق وساطة لسيرفرات سيلك رود · السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا</p>
 <p class="foot"><a href="/download" style="color:inherit">تحميل تطبيق Sro Market</a> · <a href="/offers" style="color:inherit">السوق</a> · <a href="/faq" style="color:inherit">أسئلة شائعة</a></p>
-</div></body></html>`;
+</div>
+<script src="/i18n.js"></script>
+<script>
+(function () {
+  try {
+    var lang = new URLSearchParams(location.search).get('lang');
+    if (!lang || lang === 'ar' || !window.I18N || !window.I18N[lang]) return;
+    var table = window.I18N[lang];
+    document.documentElement.lang = lang;
+    document.documentElement.dir = 'ltr';
+    function isArabic(ch) { var c = ch.charCodeAt(0); return c >= 1536 && c <= 1791; }
+    function hasArabic(text) {
+      for (var i = 0; i < text.length; i += 1) { if (isArabic(text.charAt(i))) return true; }
+      return false;
+    }
+    function replaceWord(text, key, value) {
+      var out = '';
+      var i = 0;
+      while (true) {
+        var at = text.indexOf(key, i);
+        if (at === -1) { out += text.slice(i); break; }
+        var before = at > 0 ? text.charAt(at - 1) : ' ';
+        var afterAt = at + key.length;
+        var after = afterAt < text.length ? text.charAt(afterAt) : ' ';
+        if (!isArabic(before) && !isArabic(after)) {
+          out += text.slice(i, at) + value;
+        } else {
+          out += text.slice(i, afterAt);
+        }
+        i = afterAt;
+      }
+      return out;
+    }
+    function translateText(raw) {
+      var text = String(raw);
+      var trimmed = text.trim();
+      if (!trimmed) return raw;
+      if (table[trimmed]) return text.replace(trimmed, table[trimmed]);
+      var out = text;
+      var keys = Object.keys(table).filter(function (k) { return k.length > 3 && out.indexOf(k) !== -1; })
+        .sort(function (a, b) { return b.length - a.length; });
+      if (!keys.length) return raw;
+      for (var i = 0; i < keys.length; i += 1) { out = replaceWord(out, keys[i], table[keys[i]]); }
+      return out;
+    }
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) {
+      var node = walker.currentNode;
+      var tag = node.parentElement ? node.parentElement.tagName : '';
+      if (tag === 'SCRIPT' || tag === 'STYLE') continue;
+      if (node.nodeValue && hasArabic(node.nodeValue)) nodes.push(node);
+    }
+    for (var n = 0; n < nodes.length; n += 1) { nodes[n].nodeValue = translateText(nodes[n].nodeValue); }
+    var attrs = document.querySelectorAll('[placeholder],[aria-label],[title]');
+    for (var a = 0; a < attrs.length; a += 1) {
+      ['placeholder', 'aria-label', 'title'].forEach(function (attr) {
+        var value = attrs[a].getAttribute(attr);
+        if (!value) return;
+        var next = translateText(value);
+        if (next !== value) attrs[a].setAttribute(attr, next);
+      });
+    }
+  } catch (error) {}
+})();
+</script>
+</body></html>`;
 }
 
 function moneyText(amount, cur) {
