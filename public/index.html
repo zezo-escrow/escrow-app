@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0e1116" />
 <meta name="apple-mobile-web-app-title" content="Sro Market" />
-<title>Sro Market · وساطة سلك مضمونة</title>
-<meta name="description" content="وساطة سلك وجولد مضمونة بين لاعبي سيرفرات سلكرود. البايع ينزل إعلان، المشتري يفتح أوردر، والوسيط يمسك السلك والفلوس لحد ما الصفقة تخلص. عمولة 5% بس." />
+<title>Sro Market · اول تطبيق وساطة لسيرفرات سيلك رود</title>
+<meta name="description" content="اول تطبيق وساطة لسيرفرات سيلك رود. اشتري وبيع سلك وجولد بأمان: الوسيط يمسك السلك والفلوس لحد ما الصفقة تخلص. عمولة 5% بس." />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Sro Market" />
-<meta property="og:title" content="Sro Market · وساطة سلك مضمونة" />
-<meta property="og:description" content="اشتري وبيع سلك وجولد بأمان: الوسيط يمسك السلك والفلوس لحد ما الصفقة تخلص. عمولة 5% بس." />
+<meta property="og:title" content="Sro Market · اول تطبيق وساطة لسيرفرات سيلك رود" />
+<meta property="og:description" content="اول تطبيق وساطة لسيرفرات سيلك رود. الوسيط يمسك السلك والفلوس لحد ما الصفقة تخلص. عمولة 5% بس." />
 <meta property="og:image" content="/og.png" />
 <meta property="og:locale" content="ar_EG" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="Sro Market · وساطة سلك مضمونة" />
-<meta name="twitter:description" content="اشتري وبيع سلك وجولد بأمان مع وسيط. عمولة 5% بس." />
+<meta name="twitter:title" content="Sro Market · اول تطبيق وساطة لسيرفرات سيلك رود" />
+<meta name="twitter:description" content="اول تطبيق وساطة لسيرفرات سيلك رود. عمولة 5% بس." />
 <meta name="twitter:image" content="/og.png" />
 <link rel="icon" type="image/svg+xml" href="/logo.svg" />
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -29,6 +29,27 @@
 <div id="pullIndicator" class="pull-ind" aria-hidden="true">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
 </div>
+<div id="splash" class="splash" aria-hidden="true">
+  <img class="splash-logo" src="/logo-mark.png" alt="Sro Market" />
+  <p class="splash-slogan" id="splashSlogan">اول تطبيق وساطة لسيرفرات سيلك رود</p>
+</div>
+<script>
+  (function () {
+    var slogans = { ar: 'اول تطبيق وساطة لسيرفرات سيلك رود', en: 'The first escrow app for Silkroad servers', tr: 'Silkroad sunucuları için ilk aracılık uygulaması' };
+    var lang = 'ar';
+    try { lang = localStorage.getItem('sm.lang') || 'ar'; } catch (e) {}
+    var el = document.getElementById('splash');
+    var tx = document.getElementById('splashSlogan');
+    if (tx) tx.textContent = slogans[lang] || slogans.ar;
+    if (el) {
+      if (lang !== 'ar') el.setAttribute('dir', 'ltr');
+      setTimeout(function () {
+        el.classList.add('out');
+        setTimeout(function () { el.remove(); }, 420);
+      }, 850);
+    }
+  })();
+</script>
 <div id="app" class="app"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/i18n.js"></script>
