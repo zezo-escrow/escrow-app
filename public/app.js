@@ -101,7 +101,8 @@ const qtyText = (item, value, withUnit = true) => {
   }
   return withUnit ? `${n.toLocaleString('en-US')} ${itemLabel('silk')}` : n.toLocaleString('en-US');
 };
-const dayOf = (iso) => new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long' }).format(new Date(iso));
+const localeOf = () => (state.lang === 'ar' ? 'ar-EG' : state.lang === 'tr' ? 'tr-TR' : 'en-GB');
+const dayOf = (iso) => new Intl.DateTimeFormat(localeOf(), { day: 'numeric', month: 'long' }).format(new Date(iso));
 const kindLabel = (kind, item) => (kind === 'buy' ? `بيشتري ${itemLabel(item)}` : `بيبيع ${itemLabel(item)}`);
 
 function timeAgo(iso) {
