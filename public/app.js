@@ -2826,7 +2826,7 @@ async function boot() {
   if (state.notifOn && typeof Notification !== 'undefined' && Notification.permission !== 'granted') state.notifOn = false;
   trackOrderStatuses();
   if (await openFromLink()) return;
-  render();
+  if (!(await applyRouteFromUrl())) render();
   setInterval(async () => {
     if (!state.me) return;
     const before = state.alerts.pending;
@@ -2839,6 +2839,107 @@ async function boot() {
 // ستاك تنقّل حقيقي: كل صفحة بتتفتح بتتسجل مرة واحدة، والرجوع بيطلع عنصر واحد
 // من غير ما يرجّع الصفحة اللي سبتها تاني.
 let navBacking = false;
+
+const VIEW_PATHS = {
+  home: '/', offers: '/offers', myorders: '/myorders', new: '/new', myads: '/myads', notices: '/notices',
+  settings: '/settings', account: '/account', favorites: '/favorites', faq: '/faq', about: '/about',
+  privacy: '/privacy', agreement: '/agreement', support: '/support', suggest: '/suggest', track: '/track',
+  stats: '/stats', reviews: '/reviews', adminusers: '/admin/users', adminstats: '/admin/stats',
+  admindisputes: '/admin/disputes', adminreports: '/admin/reports', adminservers: '/admin/servers',
+  adminsuggestions: '/admin/suggestions',
+};
+
+function pathForView(view) {
+  if (view === 'offer' && state.selectedOffer) return `/offer/${state.selectedOffer.id}`;
+  if (view === 'order' && state.order) return `/order/${state.order.id}`;
+  if (view === 'auth') return state.authMode === 'register' ? '/register' : '/login';
+  return VIEW_PATHS[view] || '/';
+}
+
+/** بيقرا المسار الحالي ويرجّع الصفحة المطلوبة (والـid لو موجود). */
+function routeFromLocation() {
+  const path = location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/' ) return { view: 'home' };
+  if (path === '/login' || path === '/register') return { view: 'auth', mode: path === '/register' ? 'register' : 'login' };
+  const offer = path.match(/^\/offer\/(\d+)$/);
+  if (offer) return { view: 'offer', id: Number(offer[1]) };
+  const order = path.match(/^\/order\/(\d+)$/);
+  if (order) return { view: 'order', id: Number(order[1]) };
+  const hit = Object.keys(VIEW_PATHS).find((k) => VIEW_PATHS[k] === path);
+  return hit ? { view: hit } : { view: 'home' };
+}
+
+/** بيفتح الصفحة اللي في المسار (للريفريش وللينكات المباشرة ولزرار الرجوع). */
+async function applyRouteFromUrl() {
+  const route = routeFromLocation();
+  if (route.view === 'auth') {
+    state.authMode = route.mode || 'login';
+    navBacking = true;
+    try { go('auth'); } finally { navBacking = false; }
+    return true;
+  }
+  if (route.view === 'home') return false;
+  if (route.view === 'offer' && route.id) {
+    const found = (state.offers || []).find((o) => o.id === route.id);
+    if (found) {
+      state.selectedOffer = found;
+      state.orderQty = null;
+      state.orderUnit = itemOf(found.item) === 'gold' ? 'b' : 'k';
+      navBacking = true;
+      try { go('offer'); } finally { navBacking = false; }
+      return true;
+    }
+    return false;
+  }
+  if (route.view === 'order' && route.id) {
+    try {
+      const data = await api(`/api/orders/${route.id}`);
+      if (data && data.order) {
+        state.order = data.order;
+        state.messages = [];
+        navBacking = true;
+        try { go('order'); } finally { navBacking = false; }
+        return true;
+      }
+    } catch (error) {
+      return false;
+    }
+    return false;
+  }
+  navBacking = true;
+  try { go(route.view); } finally { navBacking = false; }
+  return true;
+}
+
+window.addEventListener('popstate', () => {
+  const route = routeFromLocation();
+  navBacking = true;
+  try {
+    if (route.view === 'offer' && route.id) {
+      const found = (state.offers || []).find((o) => o.id === route.id);
+      if (found) { state.selectedOffer = found; state.orderQty = null; go('offer'); return; }
+    }
+    if (route.view === 'order' && route.id) {
+      api(`/api/orders/${route.id}`).then((data) => {
+        if (data && data.order) { state.order = data.order; state.messages = []; go('order'); }
+      }).catch(() => {});
+      return;
+    }
+    if (route.view === 'auth') state.authMode = route.mode || 'login';
+    go(route.view);
+  } finally {
+    navBacking = false;
+  }
+});
+
+function syncUrl(replace) {
+  const path = pathForView(state.view);
+  try {
+    if (replace) history.replaceState({ view: state.view }, '', path);
+    else if (location.pathname !== path) history.pushState({ view: state.view }, '', path);
+  } catch (error) {
+  }
+}
 
 function pushHistory(view) {
   if (!view) return;
@@ -2877,6 +2978,7 @@ function go(view) {
   state.view = view;
   state.error = '';
   stopPolling();
+  if (!navBacking) syncUrl(false);
   if (view === 'orders' || view === 'myorders' || view === 'home' || view === 'offers' || view === 'myads') loadAll().then(render).catch(() => render());
   if (view === 'adminservers') loadAdminServers().then(render).catch(() => render());
   if (view === 'adminusers') loadAdminUsers().then(render).catch(() => render());
