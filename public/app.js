@@ -109,7 +109,7 @@ function timeAgo(iso) {
 
 
 /* ===== اللغة والثيم ===== */
-const APP_VERSION = '1.0.0';
+let APP_VERSION = '1.0.1';
 
 const LANGS = [
   { key: 'ar', label: 'العربي' },
@@ -2618,7 +2618,19 @@ async function registerDevice() {
   }
 }
 
+async function loadRelease() {
+  try {
+    const data = await api('/api/app/version');
+    if (data && data.versionName) {
+      APP_VERSION = String(data.versionName);
+      state.release = data;
+    }
+  } catch (error) {
+  }
+}
+
 async function loadAll() {
+  await loadRelease();
   const [offers, serverList] = await Promise.all([api('/api/offers'), api('/api/servers').catch(() => ({ servers: [] }))]);
   state.offers = offers.offers;
   state.servers = serverList.servers || [];
