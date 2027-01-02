@@ -393,6 +393,10 @@ function authView() {
         <span>أوافق على <button type="button" class="linklike" data-go="agreement">اتفاقية الاستخدام</button>، وبايع ومشتري كل معاملة موافقين عليها.</span>
       </label>`}
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}
+      ${state.verifyEmail ? `<div class="verify-login">
+        <p class="muted">التأكيد بيتبعت على <bdi dir="ltr">${esc(state.verifyEmail)}</bdi>. لو مش لاقي الرسالة، شوف السبام أو ابعت اللينك تاني.</p>
+        <button class="btn small" type="button" data-resend-verify-public="1" ${state.busy ? 'disabled' : ''}>ابعت لينك التأكيد تاني</button>
+      </div>` : ''}
       <div class="actions">
         <button class="btn primary" type="submit" ${state.busy ? 'disabled' : ''}>${isLogin ? 'دخول' : 'إنشاء الحساب'}</button>
       </div>
@@ -1268,6 +1272,7 @@ function settingsView() {
       <div class="actions"><button class="btn" data-go="adminservers">إدارة السيرفرات</button></div>
     </section>` : ''}
     <h2>تغيير الباسورد</h2>
+    ${state.passwordPending ? `<div class="notice-card"><div class="notice-body"><b>التغيير مستني تأكيد</b><p>بعتنا لينك على <bdi dir="ltr">${esc(state.passwordPending)}</bdi>. الباسورد هيتغير بعد ما تدوس على اللينك، واللينك صالح ساعة.</p></div></div>` : ''}
     <form id="passwordForm">
       <div class="field"><label for="currentPassword">الباسورد الحالي</label><input id="currentPassword" name="current" type="password" autocomplete="current-password" required /></div>
       <div class="field"><label for="newPassword">الباسورد الجديد</label><input id="newPassword" name="next" type="password" autocomplete="new-password" required /></div>
@@ -2033,6 +2038,12 @@ function verifyToastFromUrl() {
     const v = params.get('verify');
     if (!v) return;
     history.replaceState({}, '', location.pathname + location.hash);
+    const pw = params.get('password');
+    if (pw) {
+      history.replaceState({}, '', location.pathname + location.hash);
+      toast(pw === 'ok' ? 'الباسورد اتغير. سجل دخول بالباسورد الجديد.' : 'لينك تغيير الباسورد مش صحيح أو انتهت صلاحيته.');
+      return;
+    }
     if (v === 'ok') toast('إيميلك اتأكد، حسابك اتفعّل.');
     else if (v === 'bad') toast('لينك التأكيد مش صحيح أو استخدم قبل كده.');
     else toast('لينك التأكيد ناقص.');
@@ -2986,6 +2997,20 @@ app.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;
 
+  if (target.dataset.resendVerifyPublic) {
+    const email = state.verifyEmail || '';
+    state.busy = true;
+    try {
+      const out = await api('/api/email/resend-verify-public', { method: 'POST', body: { email } });
+      toast(out.alreadyVerified ? 'الإيميل ده متأكد بالفعل، جرب تدخل.' : out.sent ? 'بعتنا اللينك تاني على إيميلك.' : 'الإيميل مابعتش دلوقتي، جرب بعد شوية.');
+    } catch (error) {
+      toast(error.message || 'مش قادرين نبعت اللينك دلوقتي.');
+    } finally {
+      state.busy = false;
+      render();
+    }
+    return;
+  }
   if (target.dataset.resendVerify) {
     state.busy = true;
     try {
@@ -3966,6 +3991,11 @@ app.addEventListener('submit', async (event) => {
     } catch (error) {
       state.busy = false;
       state.error = error.message;
+      const data = error.data || {};
+      if (data.needsVerify) {
+        state.verifyEmail = data.email || email || '';
+        state.authMode = 'login';
+      }
       render();
     }
     return;
@@ -3984,10 +4014,13 @@ app.addEventListener('submit', async (event) => {
     state.busy = true;
     render();
     try {
-      await api('/api/password', { method: 'POST', body: { current, next } });
+      const out = await api('/api/password', { method: 'POST', body: { current, next } });
       state.busy = false;
       state.passwordError = '';
-      toast('الباسورد اتغير.');
+      state.passwordPending = out && out.pending ? (out.email || '') : '';
+      toast(out && out.pending
+        ? 'بعتنا لينك تأكيد على إيميلك. الباسورد هيتغير بعد ما تدوس عليه.'
+        : 'الباسورد اتغير.');
       render();
     } catch (error) {
       state.busy = false;
