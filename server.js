@@ -4208,6 +4208,7 @@ ${body}
       var trimmed = text.trim();
       if (!trimmed) return raw;
       if (table[trimmed]) return text.replace(trimmed, table[trimmed]);
+      if (trimmed.length > 32 || /[،.؟!;:]/.test(trimmed)) return raw;
       var out = text;
       var keys = Object.keys(table).filter(function (k) { return k.length >= 3 && out.indexOf(k) !== -1; })
         .sort(function (a, b) { return b.length - a.length; });
