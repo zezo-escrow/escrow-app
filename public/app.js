@@ -79,7 +79,7 @@ const silk = (value) => `${Number(value).toLocaleString('en-US')} ${state.lang =
 const itemOf = (value) => (value === 'gold' ? 'gold' : 'silk');
 const itemLabel = (item) => (itemOf(item) === 'gold' ? (state.lang === 'ar' ? 'جولد' : 'gold') : (state.lang === 'ar' ? 'سلك' : 'silk'));
 const perLabel = (item) => (itemOf(item) === 'gold' ? '1b' : '1k');
-const qtyStep = (item) => (itemOf(item) === 'gold' ? 100 : 1);
+const qtyStep = (item) => 100;
 const qtyText = (item, value, withUnit = true) => {
   const n = Number(value) || 0;
   if (itemOf(item) === 'gold') {
@@ -1376,8 +1376,8 @@ function newOfferView() {
         : `<input id="server" name="server" placeholder="اكتب اسم السيرفر" value="${esc(edit ? edit.server : '')}" required />`}</div>
       <div class="field" id="silkQtyField" ${formItem === 'gold' ? 'hidden' : ''}><label for="amount">${edit ? 'الكمية المتاحة' : 'الكمية'} ${formItem === 'gold' ? '' : '، سلك'}</label>
         <input id="amount" name="amount" inputmode="numeric" step="1" placeholder="1000 · 2000 · 500" value="${edit && formItem === 'silk' ? availableOf(edit) : ''}" />
-        <p class="info-note">اكتب الكمية بالسلك زي ما هي: 500، 1000، 2500… وأي رقم صحيح.</p>
-        <p class="error" id="amountHint" hidden>الكمية لازم تكون رقم صحيح بالسلك (1 أو أكتر).</p>
+        <p class="info-note">مضاعفات 100 سلك: 100، 200، 500، 1000…</p>
+        <p class="error" id="amountHint" hidden>الكمية لازم تكون مضاعفات 100 سلك (100، 200، 500…).</p>
       </div>
       <div class="field" id="goldQtyField" ${formItem === 'gold' ? '' : 'hidden'}>
         <label for="amountGold">${edit ? 'الكمية المتاحة' : 'الكمية'}، جولد</label>
@@ -1617,7 +1617,7 @@ function offerView() {
               : '<span class="qty-unit">سلك</span>'}
           </div>
           <p class="info-note" id="orderQtyHint"></p>
-          <p class="error" id="orderQtyError" hidden>${oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون رقم صحيح بالسلك ومش أكتر من المتاح.'}</p>
+          <p class="error" id="orderQtyError" hidden>${oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون مضاعفات 100 سلك (100، 200، 500…) ومش أكتر من المتاح.'}</p>
         </div>
         <div class="fee-calc" id="orderTotal"></div>
         ${needsAgreement() ? `<div class="note agree-need">
@@ -2386,7 +2386,7 @@ function attachAmountGuard() {
   if (!box) return;
   const check = () => {
     const n = Number(box.value);
-    const bad = box.value !== '' && (!Number.isFinite(n) || n < 1 || !/^\d+$/.test(String(box.value).trim()));
+    const bad = box.value !== '' && (!Number.isFinite(n) || n < 100 || n % 100 !== 0 || !/^\d+$/.test(String(box.value).trim()));
     box.classList.toggle('bad', bad);
     if (hint) hint.hidden = !bad;
     return !bad;
@@ -3538,7 +3538,7 @@ app.addEventListener('click', async (event) => {
     const offerId = Number(target.dataset.openOrder);
     const qtyBox = document.getElementById('orderQty');
     if (qtyBox && window.__orderQtyOk && !window.__orderQtyOk()) {
-      toast(itemOf((state.selectedOffer || {}).item) === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون رقم صحيح بالسلك ومش أكتر من المتاح.');
+      toast(itemOf((state.selectedOffer || {}).item) === 'gold' ? 'الكمية لازم تكون مضاعفات 100m ومش أكتر من المتاح.' : 'الكمية لازم تكون مضاعفات 100 سلك ومش أكتر من المتاح.');
       return;
     }
     const amount = qtyBox ? Number(state.orderQty || 0) : undefined;
@@ -3877,9 +3877,9 @@ app.addEventListener('submit', async (event) => {
       }
     } else {
       amountValue = Math.round(Number(form.amount.value));
-      if (!Number.isFinite(amountValue) || amountValue < 1 || !/^\d+$/.test(String(form.amount.value).trim())) {
+      if (!Number.isFinite(amountValue) || amountValue < 100 || amountValue % 100 !== 0 || !/^\d+$/.test(String(form.amount.value).trim())) {
         if (window.__amountOk) window.__amountOk();
-        return toast('الكمية لازم تكون رقم صحيح بالسلك (1 أو أكتر).');
+        return toast('الكمية لازم تكون مضاعفات 100 سلك (100، 200، 500…).');
       }
     }
     const pays = state.payments || [];
