@@ -2879,9 +2879,21 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
       if (!Number.isFinite(rate) || rate < 1 || rate > 1000) return json(res, 400, { error: 'سعر الدولار لازم يكون بين 1 و1000 جنيه.' });
       await setSetting('usd_egp', Math.round(rate));
     }
+    if (body.supportDiscord != null) {
+      const link = String(body.supportDiscord).trim().slice(0, 200);
+      if (link && !/^https:\/\/(discord\.gg|discord\.com\/invite)\/[A-Za-z0-9-]+$/.test(link)) {
+        return json(res, 400, { error: 'لينك الديسكورد لازم يكون بالشكل ده: https://discord.gg/xxxx' });
+      }
+      await setSetting('support_discord', link);
+    }
+    if (body.supportHours != null) {
+      await setSetting('support_hours', String(body.supportHours).trim().slice(0, 120));
+    }
     return json(res, 200, {
       feePct: fee,
       usdEgp: Number(await getSetting('usd_egp', '50')),
+      supportDiscord: await getSetting('support_discord', ''),
+      supportHours: await getSetting('support_hours', ''),
     });
   }
 
@@ -3201,6 +3213,25 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     };
     res.setHeader('cache-control', 'no-store');
     return json(res, 200, out);
+  }
+
+  // أرقام حقيقية من الداتابيز للواجهة العامة: بتظهر بس اللي مش صفر.
+  if (pathname === '/api/public-stats' && method === 'GET') {
+    const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN COALESCE(item,'silk') = 'silk' THEN amount ELSE 0 END),0) AS silk, COALESCE(SUM(CASE WHEN item = 'gold' THEN amount ELSE 0 END),0) AS gold FROM orders WHERE status = 'done'");
+    const mins = await one(`SELECT AVG(EXTRACT(EPOCH FROM (done_at::timestamptz - created_at::timestamptz)) / 60.0) AS m FROM orders
+      WHERE status = 'done' AND done_at IS NOT NULL AND created_at IS NOT NULL`);
+    const ads = await one('SELECT COUNT(*) AS n FROM offers WHERE COALESCE(paused,0) = 0 AND COALESCE(remaining, amount) > 0');
+    const servers = await one('SELECT COUNT(DISTINCT server) AS n FROM offers WHERE COALESCE(paused,0) = 0');
+    return json(res, 200, {
+      ordersDone: Number(done.n || 0),
+      silkTraded: Number(done.silk || 0),
+      goldTraded: Number(done.gold || 0),
+      avgMinutes: mins.m == null ? null : Math.max(1, Math.round(Number(mins.m))),
+      liveAds: Number(ads.n || 0),
+      servers: Number(servers.n || 0),
+      supportDiscord: await getSetting('support_discord', ''),
+      supportHours: await getSetting('support_hours', ''),
+    });
   }
 
   if (pathname === '/api/market/stats' && method === 'GET') {
