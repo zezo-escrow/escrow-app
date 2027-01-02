@@ -1,7 +1,7 @@
 'use strict';
 // Service worker بسيط: بيخلي التطبيق يفتح كتطبيق على الموبايل، وبيخلي الملفات الأساسية تشتغل من الكاش لو النت وقع.
 // الاستراتيجية: الشبكة الأول دايمًا، والكاش بديل بس. الـ API والدخول مش بيتلمسوا خالص.
-const CACHE = 'sro-v1';
+const CACHE = 'sro-v2';
 const ASSETS = ['/styles.css', '/app.js', '/i18n.js', '/logo.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
