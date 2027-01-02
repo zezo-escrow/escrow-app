@@ -214,6 +214,7 @@ async function initDb() {
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT DEFAULT 'dark'");
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS lang TEXT DEFAULT 'ar'");
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS payments TEXT');
+  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS perm TEXT DEFAULT 'full'");
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS vodafone TEXT');
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS binance TEXT');
   await pool.query('ALTER TABLE offers ADD COLUMN IF NOT EXISTS unit_price INTEGER');
@@ -419,6 +420,27 @@ function parseCookies(req) {
   return out;
 }
 
+// ===== الصلاحيات =====
+// full: كل حاجة | full_nodel: كل حاجة ما عدا حذف/إيقاف الحسابات وتغيير الصلاحيات
+// middle: وساطة بس | support: دعم فني (حسابات قراءة + الشكاوى والمقترحات)
+const PERMS = ['full', 'full_nodel', 'middle', 'support'];
+const CAPS = {
+  full: ['orders', 'ads', 'settings', 'accounts', 'accounts_admin', 'support'],
+  full_nodel: ['orders', 'ads', 'settings', 'accounts', 'support'],
+  middle: ['orders'],
+  support: ['accounts', 'support'],
+};
+function permOf(user) {
+  if (!user || user.role !== 'middle') return null;
+  const p = String(user.perm || 'full');
+  return CAPS[p] ? p : 'full';
+}
+function can(user, cap) {
+  const p = permOf(user);
+  if (!p) return false;
+  return (CAPS[p] || []).includes(cap);
+}
+
 async function currentUser(req) {
   let userId = null;
   const token = parseCookies(req).sid;
@@ -439,7 +461,7 @@ async function currentUser(req) {
     }
   }
   if (!userId) return null;
-  const row = await prep('SELECT id, name, role, created_at, photo, theme, lang, phone, agreed_at, email, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(userId);
+  const row = await prep('SELECT id, name, role, perm, created_at, photo, theme, lang, phone, agreed_at, email, email_alerts, blocked_ads, suspended, warn_count, deleted_at, last_seen FROM users WHERE id = ?').get(userId);
   if (!row) return null;
   // آخر ظهور: بنحدثه مرة كل دقيقتين بالكتير عشان مانضربش الداتابيز مع كل طلب.
   try {
@@ -454,7 +476,7 @@ async function currentUser(req) {
     return null;
   }
   return {
-    id: row.id, name: row.name, role: row.role, created_at: row.created_at,
+    id: row.id, name: row.name, role: row.role, perm: permOf(row), created_at: row.created_at,
     photoUrl: row.photo ? `/api/user-photo/${row.id}` : null,
     theme: row.theme || 'dark', lang: row.lang || 'ar',
     phone: row.phone || null, agreedAt: row.agreed_at || null,
@@ -503,8 +525,8 @@ function serveStatic(req, res, pathname) {
 
 // الأصناف: السلك بيتقاس بالـ1k والجولد بالـ1b.
 // الكمية بتتخزن بوحدة صغيرة لكل صنف: سلك = عدد السلك، جولد = عدد المليون (100m = 100، 1b = 1000).
-const ITEM_STEP = { silk: 1000, gold: 100 };
-const ITEM_MIN = { silk: 1000, gold: 100 };
+const ITEM_STEP = { silk: 1, gold: 100 };
+const ITEM_MIN = { silk: 1, gold: 100 };
 const itemOf = (value) => (value === 'gold' ? 'gold' : 'silk');
 const itemLabel = (item) => (item === 'gold' ? 'جولد' : 'سلك');
 const unitLabel = (item) => (item === 'gold' ? 'الـ1b' : 'الـ1k');
@@ -969,7 +991,7 @@ async function handleApi(req, res, pathname) {
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
-    return json(res, 200, { user: { id: row.id, name: row.name, role: row.role } });
+    return json(res, 200, { user: { id: row.id, name: row.name, role: row.role, perm: permOf(row) } });
   }
 
   if (pathname === '/api/signup/start' && method === 'POST') {
@@ -1113,7 +1135,7 @@ async function handleApi(req, res, pathname) {
     const token = crypto.randomBytes(32).toString('hex');
     await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, row.id, now());
     setSessionCookie(res, token);
-    return json(res, 200, { user: { id: row.id, name: row.name, role: row.role } });
+    return json(res, 200, { user: { id: row.id, name: row.name, role: row.role, perm: permOf(row) } });
   }
 
   if (pathname === '/api/password' && method === 'POST') {
@@ -1194,11 +1216,12 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const row = await prep('SELECT id, user_id FROM offers WHERE id = ?').get(Number(pauseMatch[1]));
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
-    if (row.user_id !== user.id && user.role !== 'middle') return json(res, 403, { error: 'الإعلان ده مش بتاعك.' });
+    if (row.user_id !== user.id && !can(user, 'ads')) return json(res, 403, { error: 'الإعلان ده مش بتاعك.' });
     const paused = body.paused === false || body.paused === 'false' || body.paused === 0 ? 0 : 1;
     await prep('UPDATE offers SET paused = ? WHERE id = ?').run(paused, row.id);
     return json(res, 200, { ok: true, paused: paused === 1 });
   }
+
 
 
 // ===== أرقام الموبايل المصرية: لازم 11 رقم تبدأ بـ01 =====
@@ -1255,7 +1278,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
     if (openServers.length && !openServers.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
+    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون رقم صحيح بالسلك (1 سلك أو أكتر).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
     if (wantsEgp && (!Number.isFinite(unitPriceRaw) || unitPriceRaw <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالجنيه.` });
@@ -1304,7 +1327,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const id = Number(offerMatch[1]);
     const row = await prep('SELECT * FROM offers WHERE id = ?').get(id);
     if (!row) return json(res, 404, { error: 'الإعلان مش موجود.' });
-    if (row.user_id !== user.id && user.role !== 'middle') return json(res, 403, { error: 'الإعلان ده مش بتاعك.' });
+    if (row.user_id !== user.id && !can(user, 'ads')) return json(res, 403, { error: 'الإعلان ده مش بتاعك.' });
     const body = await readBody(req);
     const item = itemOf(row.item);
     const server = String(body.server == null ? row.server : body.server).trim().slice(0, 40);
@@ -1323,7 +1346,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
     if (openServers.length && !openServers.includes(server) && server !== row.server) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون مضاعفات 1k (1000 سلك أو أكتر).' });
+    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون رقم صحيح بالسلك (1 سلك أو أكتر).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
     const unitPrice = wantsEgp ? Math.round(unitPriceIn == null ? rowUnit : unitPriceIn) : 0;
@@ -1444,7 +1467,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const lastNoticeId = Number(unread.last_id || 0);
     const latest = await prep('SELECT id, kind, body FROM notices WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(user.id);
     const payload = { requests: incoming, notices: noticeCount, lastNotice, lastNoticeKind, lastNoticeId, latestNotice: latest ? { id: latest.id, kind: latest.kind, body: latest.body } : null };
-    if (user.role !== 'middle') return json(res, 200, { pending: 0, orders: [], ...payload });
+    if (!can(user, 'orders')) return json(res, 200, { pending: 0, orders: [], ...payload });
     const rows = await prep(`${orderSelect} WHERE o.middle_id = ? AND o.middle_seen = 0 AND o.status NOT IN ('done','canceled') ORDER BY o.id DESC LIMIT 20`).all(user.id);
     return json(res, 200, { pending: rows.length, orders: rows.map(orderView), ...payload });
   }
@@ -1471,7 +1494,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const wanted = body.amount == null || body.amount === '' ? available : Math.round(Number(body.amount));
     const oItem = itemOf(offer.item);
     if (!Number.isFinite(wanted) || wanted < ITEM_MIN[oItem] || wanted % ITEM_STEP[oItem] !== 0) {
-      return json(res, 400, { error: oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m.' : 'الكمية لازم تكون مضاعفات 1k.' });
+      return json(res, 400, { error: oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m.' : 'الكمية لازم تكون رقم صحيح بالسلك.' });
     }
     if (wanted > available) return json(res, 400, { error: `المتاح ${qtyText(oItem, available)} بس.` });
     const offerPayments = String(offer.payments || '').split(',').filter(Boolean);
@@ -1581,7 +1604,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/disputes' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'النزاعات بيشوفها الوسيط المسؤول بس.' });
+    if (!can(user, 'orders')) return json(res, 403, { error: 'النزاعات بيشوفها الوسيط المسؤول بس.' });
     const rows = await prep(`
       SELECT d.*, o.code, o.server, o.amount, o.price, o.currency, u.name AS opener_name
       FROM disputes d JOIN orders o ON o.id = d.order_id LEFT JOIN users u ON u.id = d.opened_by
@@ -1600,7 +1623,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   const disputeResolveMatch = pathname.match(/^\/api\/admin\/disputes\/(\d+)$/);
   if (disputeResolveMatch && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'النزاعات بيحلها الوسيط المسؤول بس.' });
+    if (!can(user, 'orders')) return json(res, 403, { error: 'النزاعات بيحلها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const action = body.action === 'cancel' ? 'cancel' : 'resume';
     const note = String(body.note || '').trim().slice(0, 400);
@@ -1629,7 +1652,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   const takeMatch = pathname.match(/^\/api\/orders\/(\d+)\/take$/);
   if (takeMatch && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'المسؤول بس هو اللي بيستلم الأوردر.' });
+    if (!can(user, 'orders')) return json(res, 403, { error: 'المسؤول بس هو اللي بيستلم الأوردر.' });
     const row = await prep('SELECT * FROM orders WHERE id = ?').get(Number(takeMatch[1]));
     if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
     await prep('UPDATE orders SET middle_id = ?, middle_seen = 1 WHERE id = ?').run(user.id, row.id);
@@ -1706,7 +1729,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const orderId = Number(messagesMatch[1]);
     const row = await prep('SELECT * FROM orders WHERE id = ?').get(orderId);
     if (!row) return json(res, 404, { error: 'الأوردر مش موجود.' });
-    if (![row.seller_id, row.buyer_id, row.middle_id].includes(user.id) && user.role !== 'middle') return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
+    if (![row.seller_id, row.buyer_id, row.middle_id].includes(user.id) && !can(user, 'orders')) return json(res, 403, { error: 'الأوردر ده مش بتاعك.' });
     if (method === 'GET') {
       const since = Number(new URL(req.url, 'http://x').searchParams.get('since') || 0);
       const rows = await prep(`
@@ -1746,7 +1769,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/settings' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'الوسيط بس هو اللي بيغير العمولة.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'الوسيط بس هو اللي بيغير العمولة.' });
     const body = await readBody(req);
     const fee = Number(body.feePct);
     if (!Number.isFinite(fee) || fee < 1 || fee > 50) return json(res, 400, { error: 'العمولة لازم تكون من 1 لـ50.' });
@@ -1848,7 +1871,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/wallet/requests' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'طلبات المحفظة بيشوفها المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'طلبات المحفظة بيشوفها المسؤول بس.' });
     const url = new URL(req.url, 'http://local');
     const status = url.searchParams.get('status') || 'pending';
     const rows = await prep(`
@@ -1861,7 +1884,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   const walletReqMatch = pathname.match(/^\/api\/admin\/wallet\/requests\/(\d+)$/);
   if (walletReqMatch && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'طلبات المحفظة بيقررها المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'طلبات المحفظة بيقررها المسؤول بس.' });
     const body = await readBody(req);
     const action = body.action === 'approve' ? 'approve' : body.action === 'reject' ? 'reject' : null;
     if (!action) return json(res, 400, { error: 'اختار موافقة أو رفض.' });
@@ -1898,7 +1921,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/wallet/totals' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'أرقام المحفظة للمسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'أرقام المحفظة للمسؤول بس.' });
     const out = {};
     for (const c of CURRENCIES) {
       const held = await one('SELECT COALESCE(SUM(amount),0) AS v FROM wallet_entries WHERE currency = ? AND user_id <> ?', [c, HOLDING_ID]);
@@ -1921,7 +1944,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   const walletUserMatch = pathname.match(/^\/api\/admin\/wallet\/users\/(\d+)$/);
   if (walletUserMatch && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'دفاتر المحافظ للمسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'دفاتر المحافظ للمسؤول بس.' });
     const targetId = Number(walletUserMatch[1]);
     const target = await prep('SELECT id, name FROM users WHERE id = ?').get(targetId);
     if (!target) return json(res, 404, { error: 'الحساب مش موجود.' });
@@ -1933,7 +1956,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/wallet/correction' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'التصحيح بيعمله المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'التصحيح بيعمله المسؤول بس.' });
     const body = await readBody(req);
     const targetId = Number(body.userId);
     const currency = String(body.currency || '').toUpperCase();
@@ -1954,7 +1977,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/wallet/verify' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'المراجعة للمسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'المراجعة للمسؤول بس.' });
     const rows = await all('SELECT user_id, currency, amount, balance_after, id FROM wallet_entries ORDER BY user_id, currency, id');
     const running = new Map();
     const problems = [];
@@ -2041,7 +2064,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/market/stats' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'أرقام السوق بتظهر للمسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'أرقام السوق بتظهر للمسؤول بس.' });
     const done = await one("SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN COALESCE(item,'silk') = 'silk' THEN amount ELSE 0 END),0) AS silk, COALESCE(SUM(CASE WHEN item = 'gold' THEN amount ELSE 0 END),0) AS gold FROM orders WHERE status = 'done'");
     const egp = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND COALESCE(currency,'EGP') = 'EGP'");
     const usd = await one("SELECT COALESCE(SUM(price),0) AS v FROM orders WHERE status = 'done' AND currency = 'USD'");
@@ -2152,7 +2175,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/suggestions' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'المقترحات بيشوفها الوسيط المسؤول بس.' });
+    if (!can(user, 'support')) return json(res, 403, { error: 'المقترحات بيشوفها الوسيط المسؤول بس.' });
     const rows = await prep(`
       SELECT s.*, u.name AS user_name FROM suggestions s LEFT JOIN users u ON u.id = s.user_id
       ORDER BY CASE WHEN s.status = 'open' THEN 0 ELSE 1 END, s.id DESC LIMIT 100
@@ -2168,7 +2191,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   const suggestionCloseMatch = pathname.match(/^\/api\/admin\/suggestions\/(\d+)$/);
   if (suggestionCloseMatch && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'المقترحات بيقفلها الوسيط المسؤول بس.' });
+    if (!can(user, 'support')) return json(res, 403, { error: 'المقترحات بيقفلها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const outcome = body.outcome === 'dismiss' ? 'dismiss' : 'done';
     const row = await prep('SELECT id FROM suggestions WHERE id = ?').get(Number(suggestionCloseMatch[1]));
@@ -2243,7 +2266,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/reports' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'البلاغات بيشوفها الوسيط المسؤول بس.' });
+    if (!can(user, 'support')) return json(res, 403, { error: 'البلاغات بيشوفها الوسيط المسؤول بس.' });
     const rows = await prep(`
       SELECT r.*, u.name AS reporter_name,
              (SELECT of.server FROM offers of WHERE r.target_type = 'offer' AND of.id = r.target_id) AS offer_server,
@@ -2263,7 +2286,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
   const reportCloseMatch = pathname.match(/^\/api\/admin\/reports\/(\d+)$/);
   if (reportCloseMatch && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'البلاغات بيقفلها الوسيط المسؤول بس.' });
+    if (!can(user, 'support')) return json(res, 403, { error: 'البلاغات بيقفلها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const outcome = body.outcome === 'dismiss' ? 'dismiss' : 'handled';
     const row = await prep('SELECT id FROM reports WHERE id = ?').get(Number(reportCloseMatch[1]));
@@ -2275,7 +2298,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/stats' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'الأرقام دي للمسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'الأرقام دي للمسؤول بس.' });
     const byStatus = await prep('SELECT status, COUNT(*) AS n FROM orders GROUP BY status').all();
     const money = await prep(`
       SELECT COALESCE(currency, 'EGP') AS cur,
@@ -2328,7 +2351,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/export' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'الملف ده للمسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'الملف ده للمسؤول بس.' });
     const rows = await prep(`
       SELECT o.code, o.created_at, o.done_at, o.server, o.kind, o.amount, o.price, COALESCE(o.currency,'EGP') AS currency,
              o.fee_pct, ROUND(o.price * o.fee_pct / 100.0) AS fee, o.status,
@@ -2355,16 +2378,16 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'الحسابات بيشوفها الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts')) return json(res, 403, { error: 'الحسابات بيشوفها الوسيط المسؤول بس.' });
     const rows = await prep(`
-      SELECT u.id, u.name, u.role, u.created_at, u.blocked_ads, u.suspended, u.warn_count, u.warned_at, u.admin_note,
+      SELECT u.id, u.name, u.role, u.perm, u.created_at, u.blocked_ads, u.suspended, u.warn_count, u.warned_at, u.admin_note,
              (SELECT COUNT(*) FROM offers o WHERE o.user_id = u.id) AS ads,
              (SELECT COUNT(*) FROM orders r WHERE r.seller_id = u.id OR r.buyer_id = u.id) AS orders
       FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id
     `).all();
     return json(res, 200, {
       users: rows.map((r) => ({
-        id: r.id, name: r.name, role: r.role, createdAt: r.created_at,
+        id: r.id, name: r.name, role: r.role, perm: permOf(r), createdAt: r.created_at,
         ads: Number(r.ads || 0), orders: Number(r.orders || 0),
         blockedAds: !!r.blocked_ads, suspended: !!r.suspended,
         warnCount: Number(r.warn_count || 0), warnedAt: r.warned_at || null,
@@ -2375,20 +2398,29 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users/role' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'الصلاحيات بيظبطها الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts_admin')) return json(res, 403, { error: 'الصلاحيات بيظبطها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const id = Number(body.userId || 0);
     const nextRole = body.role === 'middle' ? 'middle' : 'user';
-    const target = await prep('SELECT id, name, role, deleted_at FROM users WHERE id = ?').get(id);
+    const wantedPerm = PERMS.includes(String(body.perm || '')) ? String(body.perm) : 'middle';
+    const target = await prep('SELECT id, name, role, perm, deleted_at FROM users WHERE id = ?').get(id);
     if (!target || target.deleted_at) return json(res, 404, { error: 'الحساب مش موجود.' });
     if (nextRole === 'middle') {
-      if (target.role !== 'middle') await prep("UPDATE users SET role = 'middle' WHERE id = ?").run(id);
-      return json(res, 200, { ok: true, role: 'middle' });
+      if (id === user.id && wantedPerm !== 'full') {
+        const fulls = Number((await prep("SELECT COUNT(*) AS n FROM users WHERE role = 'middle' AND COALESCE(perm,'full') = 'full' AND deleted_at IS NULL").get()).n);
+        if (fulls <= 1) return json(res, 400, { error: 'لازم يفضل حساب بصلاحية كاملة واحد على الأقل.' });
+      }
+      await prep("UPDATE users SET role = 'middle', perm = ? WHERE id = ?").run(wantedPerm, id);
+      return json(res, 200, { ok: true, role: 'middle', perm: wantedPerm });
     }
     if (target.role !== 'middle') return json(res, 200, { ok: true, role: 'user' });
     if (id === user.id) return json(res, 400, { error: 'مش ممكن تشيل صلاحية المسؤول من نفسك.' });
     const middles = Number((await prep("SELECT COUNT(*) AS n FROM users WHERE role = 'middle' AND deleted_at IS NULL").get()).n);
     if (middles <= 1) return json(res, 400, { error: 'لازم يفضل مسؤول واحد على الأقل.' });
+    if (permOf(target) === 'full') {
+      const fulls = Number((await prep("SELECT COUNT(*) AS n FROM users WHERE role = 'middle' AND COALESCE(perm,'full') = 'full' AND deleted_at IS NULL").get()).n);
+      if (fulls <= 1) return json(res, 400, { error: 'لازم يفضل حساب بصلاحية كاملة واحد على الأقل.' });
+    }
     await prep("UPDATE users SET role = 'user' WHERE id = ?").run(id);
     return json(res, 200, { ok: true, role: 'user' });
   }
@@ -2426,7 +2458,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users/delete' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts_admin')) return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const id = Number(body.userId || 0);
     const confirmName = String(body.confirm || '').trim();
@@ -2465,7 +2497,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users/warn' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'التحذيرات بيبعتها الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts')) return json(res, 403, { error: 'التحذيرات بيبعتها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const id = Number(body.userId || 0);
     const text = String(body.body || '').trim().slice(0, 400);
@@ -2482,7 +2514,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users/block-ads' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts')) return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const id = Number(body.userId || 0);
     const blocked = body.blocked ? 1 : 0;
@@ -2495,7 +2527,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users/suspend' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts_admin')) return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const id = Number(body.userId || 0);
     const suspended = body.suspended ? 1 : 0;
@@ -2509,7 +2541,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users/note' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts')) return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const id = Number(body.userId || 0);
     const note = String(body.note || '').trim().slice(0, 300);
@@ -2521,7 +2553,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/users/clear-warnings' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
+    if (!can(user, 'accounts')) return json(res, 403, { error: 'ده بيظبطه الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const id = Number(body.userId || 0);
     await prep('UPDATE users SET warn_count = 0, warned_at = NULL WHERE id = ?').run(id);
@@ -2531,13 +2563,13 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/servers' && method === 'GET') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
     return json(res, 200, { servers: await adminServers() });
   }
 
   if (pathname === '/api/admin/servers' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const name = cleanServerName(body.name);
     if (!name) return json(res, 400, { error: 'اكتب اسم السيرفر.' });
@@ -2552,7 +2584,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/servers/rename' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const from = cleanServerName(body.from);
     const to = cleanServerName(body.to);
@@ -2577,7 +2609,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/servers/hide' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const name = cleanServerName(body.name);
     const list = await readServers();
@@ -2590,7 +2622,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 
   if (pathname === '/api/admin/servers/remove' && method === 'POST') {
     if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
-    if (user.role !== 'middle') return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
+    if (!can(user, 'settings')) return json(res, 403, { error: 'السيرفرات بيظبطها الوسيط المسؤول بس.' });
     const body = await readBody(req);
     const name = cleanServerName(body.name);
     const list = await readServers();
