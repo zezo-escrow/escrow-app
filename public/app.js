@@ -2043,7 +2043,7 @@ function orderView() {
     <h2>أوردر ${esc(order.code)}</h2>
     <p class="code" dir="ltr">${esc(order.code)}</p>
     <p class="muted">${esc(kindLabel(order.kind, order.item))} · ${esc(order.server)} · اتفتح ${dayOf(order.createdAt)}</p>
-    ${(state.pub && (state.pub.supportDiscord || state.pub.supportHours)) ? `<div class="muted">${hoursHtml()}${state.pub.supportDiscord ? `<p class="muted"><a href="${esc(state.pub.supportDiscord)}" target="_blank" rel="noopener">ديسكورد الوسيط</a></p>` : ''}</div>` : ''}
+    ${(state.pub && (state.pub.supportDiscord || state.pub.supportHours)) ? `<div class="order-contact">${hoursHtml()}${state.pub.supportDiscord ? `<div class="actions"><a class="btn small ghost" href="${esc(state.pub.supportDiscord)}" target="_blank" rel="noopener">افتح ديسكورد Sro Market</a></div>` : ''}</div>` : ''}
     <ol class="steps">
       ${order.status === 'canceled'
         ? '<li class="done"><span class="dot"></span><span>الأوردر ملغي</span></li>'
