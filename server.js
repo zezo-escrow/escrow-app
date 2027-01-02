@@ -304,6 +304,15 @@ async function initDb() {
     auth TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS fcm_tokens (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    platform TEXT,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS fcm_tokens_user_idx ON fcm_tokens (user_id)');
   await pool.query(`CREATE TABLE IF NOT EXISTS password_changes (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -622,6 +631,108 @@ async function sendPush(userId, title, body, url) {
   }
 }
 
+// ===== إشعارات فايربيز (FCM HTTP v1) — بتوصل حتى لو التطبيق مقفول =====
+// المفتاح بيتقرأ من متغير البيئة FIREBASE_SA_JSON أو من ملف /etc/secrets/firebase-sa.json.
+let fcmCredsCache = null;
+let fcmTokenCache = { token: '', expires: 0 };
+
+function fcmCreds() {
+  if (fcmCredsCache !== null) return fcmCredsCache;
+  fcmCredsCache = false;
+  try {
+    let raw = String(process.env.FIREBASE_SA_JSON || '').trim();
+    if (!raw) {
+      const file = process.env.FIREBASE_SA_FILE || '/etc/secrets/firebase-sa.json';
+      if (fs.existsSync(file)) raw = fs.readFileSync(file, 'utf8');
+    }
+    if (!raw) return fcmCredsCache;
+    const sa = JSON.parse(raw);
+    if (!sa.client_email || !sa.private_key || !sa.project_id) return fcmCredsCache;
+    fcmCredsCache = { email: sa.client_email, key: sa.private_key, project: sa.project_id };
+  } catch (error) {
+    console.error('FCM credentials error', String(error && error.message));
+  }
+  return fcmCredsCache;
+}
+
+function b64url(input) {
+  return Buffer.from(input).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+async function fcmAccessToken() {
+  const creds = fcmCreds();
+  if (!creds) return '';
+  if (fcmTokenCache.token && Date.now() < fcmTokenCache.expires - 60000) return fcmTokenCache.token;
+  const iat = Math.floor(Date.now() / 1000);
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claims = b64url(JSON.stringify({
+    iss: creds.email,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat,
+    exp: iat + 3600,
+  }));
+  const signature = crypto.createSign('RSA-SHA256').update(`${header}.${claims}`).sign(creds.key);
+  const jwt = `${header}.${claims}.${b64url(signature)}`;
+  const res2 = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`,
+  });
+  const data = await res2.json().catch(() => ({}));
+  if (!res2.ok || !data.access_token) {
+    console.error('FCM token error', res2.status, String(data.error || '').slice(0, 80));
+    return '';
+  }
+  fcmTokenCache = { token: data.access_token, expires: Date.now() + Number(data.expires_in || 3600) * 1000 };
+  return fcmTokenCache.token;
+}
+
+/** بيبعت الإشعار لكل أجهزة الأندرويد المسجلة للحساب، وبيشيل التوكن الميت. */
+async function sendFcm(userId, title, body, url) {
+  const creds = fcmCreds();
+  if (!creds || !userId) return { sent: 0, skipped: true };
+  try {
+    const rows = await prep('SELECT id, token FROM fcm_tokens WHERE user_id = ?').all(userId);
+    if (!rows.length) return { sent: 0 };
+    const access = await fcmAccessToken();
+    if (!access) return { sent: 0 };
+    let sent = 0;
+    for (const row of rows) {
+      try {
+        const res3 = await fetch(`https://fcm.googleapis.com/v1/projects/${creds.project}/messages:send`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: {
+              token: row.token,
+              data: { title: String(title || ''), body: String(body || ''), url: url || '/' },
+              android: { priority: 'high' },
+            },
+          }),
+        });
+        if (res3.ok) {
+          sent += 1;
+          try { await prep('UPDATE fcm_tokens SET last_used_at = ? WHERE id = ?').run(now(), row.id); } catch (e) {}
+        } else {
+          const detail = await res3.text().catch(() => '');
+          if (res3.status === 404 || /UNREGISTERED|INVALID_ARGUMENT/.test(detail)) {
+            await prep('DELETE FROM fcm_tokens WHERE id = ?').run(row.id);
+          } else {
+            console.error('fcm send failed', res3.status, detail.slice(0, 120));
+          }
+        }
+      } catch (error) {
+        console.error('fcm send error', String(error && error.message).slice(0, 120));
+      }
+    }
+    return { sent };
+  } catch (error) {
+    console.error('fcm error', String(error && error.message));
+    return { sent: 0 };
+  }
+}
+
 const NOTICE_TITLES = {
   order_request: 'طلب أوردر جديد على إعلانك',
   order_request_sent: 'طلبك اتبعت',
@@ -640,6 +751,7 @@ async function addNotice(userId, kind, body, ref) {
   // الإشعار الفوري بيتبعت في نفس اللحظة، والفشل فيه مبيوقفش العملية نفسها.
   const title = NOTICE_TITLES[kind] || 'تحديث على حسابك';
   void sendPush(userId, title, String(body || ''), '/notices');
+  void sendFcm(userId, title, String(body || ''), '/notices');
 }
 
 async function notifyMiddles(kind, body, exceptId, ref) {
@@ -2410,6 +2522,18 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (!endpoint || !p256dh || !auth) return json(res, 400, { error: 'بيانات الجهاز ناقصة.' });
     await prep('INSERT INTO push_subs(user_id, endpoint, p256dh, auth, created_at) VALUES(?,?,?,?,?) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth')
       .run(user.id, endpoint, p256dh, auth, now());
+    return json(res, 200, { ok: true });
+  }
+
+  // تسجيل توكن فايربيز بتاع التطبيق (الأندرويد) للحساب.
+  if (pathname === '/api/push/fcm-token' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const token = String(body && body.token || '').slice(0, 400);
+    const platform = String(body && body.platform || 'android').slice(0, 20);
+    if (token.length < 10) return json(res, 400, { error: 'توكن الجهاز ناقص.' });
+    await prep('INSERT INTO fcm_tokens(user_id, token, platform, created_at) VALUES(?,?,?,?) ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, platform = EXCLUDED.platform')
+      .run(user.id, token, platform, now());
     return json(res, 200, { ok: true });
   }
 
