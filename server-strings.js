@@ -97,8 +97,19 @@ function say(lang, template, params) {
   const l = normLang(lang);
   if (l === 'ar') return fill(template, params);
   const entry = T[template];
-  if (!entry || !entry[l]) return fill(template, params);
-  return fill(entry[l], params);
+  if (!entry || !entry[l]) return units(fill(template, params), l);
+  return units(fill(entry[l], params), l);
+}
+
+// القيم اللي جوه الرسالة (كمية، فلوس) بتيجي من دوال بتكتب وحدات عربية، فبنترجم الوحدات بس.
+function units(text, lang) {
+  if (lang !== 'en' && lang !== 'tr') return text;
+  const silk = lang === 'tr' ? 'ipek' : 'silk';
+  return String(text)
+    .replace(/سلك/g, silk)
+    .replace(/جولد/g, 'gold')
+    .replace(/ج\.م/g, 'EGP')
+    .replace(/دولار/g, 'USD');
 }
 
 function fill(template, params) {
