@@ -4009,7 +4009,7 @@ ${body}
       if (!trimmed) return raw;
       if (table[trimmed]) return text.replace(trimmed, table[trimmed]);
       var out = text;
-      var keys = Object.keys(table).filter(function (k) { return k.length > 3 && out.indexOf(k) !== -1; })
+      var keys = Object.keys(table).filter(function (k) { return k.length >= 3 && out.indexOf(k) !== -1; })
         .sort(function (a, b) { return b.length - a.length; });
       if (!keys.length) return raw;
       for (var i = 0; i < keys.length; i += 1) { out = replaceWord(out, keys[i], table[keys[i]]); }
