@@ -296,6 +296,7 @@ async function initDb() {
   await pool.query('CREATE INDEX IF NOT EXISTS device_tokens_user_idx ON device_tokens (user_id)');
   await pool.query('ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verify_token TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_prefs TEXT');
   await pool.query(`CREATE TABLE IF NOT EXISTS push_subs (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -749,6 +750,48 @@ async function sendFcm(userId, title, body, url) {
   }
 }
 
+// ===== تفضيلات الإشعارات: كل حساب بيختار أنواع اللي توصله =====
+// audience: middle = حساب الوساطة، user = حساب عادي، all = الاتنين
+// locked: مينفعش يتقفل (رسائل المسؤول) عشان تفضل وسيلة تواصل مضمونة
+const NOTICE_TYPES = [
+  { key: 'order_request', audience: 'middle', group: 'orders', locked: false },
+  { key: 'admin_order_request', audience: 'middle', group: 'orders', locked: false },
+  { key: 'middle', audience: 'middle', group: 'orders', locked: false },
+  { key: 'order_request_sent', audience: 'user', group: 'orders', locked: false },
+  { key: 'order_rejected', audience: 'user', group: 'orders', locked: false },
+  { key: 'order_open', audience: 'user', group: 'orders', locked: false },
+  { key: 'order_status', audience: 'user', group: 'orders', locked: false },
+  { key: 'message', audience: 'all', group: 'chat', locked: false },
+  { key: 'support', audience: 'all', group: 'support', locked: false },
+  { key: 'info', audience: 'all', group: 'market', locked: false },
+  { key: 'warn', audience: 'all', group: 'system', locked: true },
+];
+const NOTICE_KEYS = new Set(NOTICE_TYPES.map((t) => t.key));
+
+async function notifyPrefs(userId) {
+  const row = await prep('SELECT notify_prefs FROM users WHERE id = ?').get(userId);
+  let data = {};
+  try {
+    data = row && row.notify_prefs ? JSON.parse(row.notify_prefs) : {};
+  } catch (error) {
+    data = {};
+  }
+  const master = data.master !== false;
+  const off = Array.isArray(data.off) ? data.off.map(String).filter((key) => NOTICE_KEYS.has(key)) : [];
+  return { master, off };
+}
+
+/** هل الحساب ده عايز يوصله إشعار من النوع ده؟ */
+async function notifyAllowed(userId, kind) {
+  if (!userId) return false;
+  const type = NOTICE_TYPES.find((item) => item.key === kind);
+  if (!type) return true;
+  if (type.locked) return true;
+  const prefs = await notifyPrefs(userId);
+  if (!prefs.master) return false;
+  return !prefs.off.includes(kind);
+}
+
 const NOTICE_TITLES = {
   order_request: 'طلب أوردر جديد على إعلانك',
   order_request_sent: 'طلبك اتبعت',
@@ -763,6 +806,7 @@ const NOTICE_TITLES = {
 
 async function addNotice(userId, kind, body, ref) {
   if (!userId) return;
+  if (!(await notifyAllowed(userId, kind))) return;
   await prep('INSERT INTO notices(user_id, kind, body, created_at, ref) VALUES(?,?,?,?,?)').run(userId, kind, body, now(), ref || null);
   // الإشعار الفوري بيتبعت في نفس اللحظة، والفشل فيه مبيوقفش العملية نفسها.
   const title = NOTICE_TITLES[kind] || 'تحديث على حسابك';
@@ -2111,6 +2155,16 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
       if (!text && !photo) return json(res, 400, { error: 'اكتب رسالة أو ابعت صورة.' });
       const info = await prep('INSERT INTO messages(order_id, user_id, body, photo, created_at) VALUES(?,?,?,?,?) RETURNING id').run(orderId, user.id, text, photo, now());
       const m = await prep('SELECT id, body, photo, created_at FROM messages WHERE id = ?').get(info.rows[0].id);
+      // الطرف التاني في الأوردر لازم يعرف إن فيه رسالة جديدة (وبيحترم تفضيلات الإشعارات).
+      try {
+        const parties = [row.seller_id, row.buyer_id, row.middle_id].filter((id) => id && id !== user.id);
+        const snippet = text ? text.slice(0, 80) : 'صورة';
+        for (const party of parties) {
+          await addNotice(party, 'message', `${user.name}: ${snippet} — أوردر ${row.code}`, `order:${row.id}`);
+        }
+      } catch (error) {
+        console.error('chat notice failed', String(error && error.message));
+      }
       return json(res, 200, { message: { id: m.id, body: m.body, photo: m.photo || null, createdAt: m.created_at, user: user.name, userId: user.id } });
     }
   }
@@ -2539,6 +2593,22 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     await prep('INSERT INTO push_subs(user_id, endpoint, p256dh, auth, created_at) VALUES(?,?,?,?,?) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth')
       .run(user.id, endpoint, p256dh, auth, now());
     return json(res, 200, { ok: true });
+  }
+
+  // تفضيلات الإشعارات: قراءة وكتابة
+  if (pathname === '/api/notify-prefs' && method === 'GET') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const prefs = await notifyPrefs(user.id);
+    return json(res, 200, { master: prefs.master, off: prefs.off, types: NOTICE_TYPES });
+  }
+
+  if (pathname === '/api/notify-prefs' && method === 'POST') {
+    if (!user) return json(res, 401, { error: 'لازم تسجل دخول الأول.' });
+    const body = await readBody(req);
+    const master = body.master === undefined ? true : !!body.master;
+    const off = Array.isArray(body.off) ? body.off.map(String).filter((key) => NOTICE_KEYS.has(key)) : [];
+    await prep('UPDATE users SET notify_prefs = ? WHERE id = ?').run(JSON.stringify({ master, off }), user.id);
+    return json(res, 200, { master, off });
   }
 
   // تسجيل توكن فايربيز بتاع التطبيق (الأندرويد) للحساب.
