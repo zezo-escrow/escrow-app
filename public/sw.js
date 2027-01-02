@@ -42,3 +42,40 @@ self.addEventListener('fetch', (event) => {
     }
   })());
 });
+
+// ===== إشعارات فورية (Web Push) =====
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (error) {
+    data = { title: 'Sro Market', body: event.data ? event.data.text() : '' };
+  }
+  const title = data.title && String(data.title).trim() ? data.title : 'Sro Market';
+  const body = data.body && String(data.body).trim() && data.body !== 'null' ? data.body : 'افتح التطبيق تشوف الجديد.';
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: data.tag || 'sromarket',
+    data: { url: data.url || '/' },
+    dir: 'rtl',
+    lang: 'ar',
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil((async () => {
+    const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of all) {
+      if ('focus' in client) {
+        try { await client.focus(); } catch (error) {}
+        if ('navigate' in client) { try { await client.navigate(target); } catch (error) {} }
+        return;
+      }
+    }
+    if (clients.openWindow) await clients.openWindow(target);
+  })());
+});
