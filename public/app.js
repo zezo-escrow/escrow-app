@@ -1371,10 +1371,12 @@ function settingsView() {
            </details>`}
     </section>
     ${state.me?.email ? `<section class="info-card">
-      <h3 class="info-title">تنبيهات الإيميل</h3>
-      <p class="info-note">هنبعتلك إيميل لما يوصلك طلب جديد، ولما حالة أوردراتك تتغير، ولما يتفتح نزاع على أوردر ليك.</p>
+      <h3 class="info-title">الإيميل والاسترجاع</h3>
+      <p class="info-note">استرجاع الباسورد بالإيميل بيشتغل للإيميل المتأكد بس. ولو التحقق بخطوتين شغال، الاسترجاع بالإيميل بيقفله ويبعتلك تأكيد على الإيميل.</p>
       <div class="fact-line"><span>الإيميل</span><b dir="ltr">${esc(state.me.email)}</b></div>
-      <div class="fact-line"><span>الحالة</span><b>${state.me.emailAlerts === false ? 'مقفولة' : 'شغالة'}</b></div>
+      <div class="fact-line"><span>تأكيد الإيميل</span><b>${state.me.emailVerified ? 'متأكد' : 'لسه مش متأكد'}</b></div>
+      ${state.me.emailVerified ? '' : '<div class="actions"><button class="btn small primary" data-resend-verify="1">ابعت لينك التأكيد</button></div>'}
+      <div class="fact-line"><span>تنبيهات الإيميل</span><b>${state.me.emailAlerts === false ? 'مقفولة' : 'شغالة'}</b></div>
       <div class="actions"><button class="btn ${state.me.emailAlerts === false ? 'primary' : ''}" data-toggle-email-alerts="1">${state.me.emailAlerts === false ? 'شغّل تنبيهات الإيميل' : 'اقفل تنبيهات الإيميل'}</button></div>
     </section>` : ''}
     ${!state.me?.email ? `<section class="info-card">
@@ -4657,12 +4659,14 @@ app.addEventListener('submit', async (event) => {
     state.error = '';
     render();
     try {
-      await api('/api/password/reset', { method: 'POST', body: { token, password: np } });
+      const resetRes = await api('/api/password/reset', { method: 'POST', body: { token, password: np } });
       state.busy = false;
       state.authMode = 'login';
       state.signupStage = 'form';
       state.error = '';
-      toast('الباسورد اتغير. سجل دخول بالباسورد الجديد.');
+      toast(resetRes && resetRes.twofaCleared
+        ? 'الباسورد اتغير، والتحقق بخطوتين اتقفل عشان تقدر تدخل. سجل دخول وشغّله تاني من الإعدادات.'
+        : 'الباسورد اتغير. سجل دخول بالباسورد الجديد.');
       state.view = 'auth';
       render();
     } catch (error) {
