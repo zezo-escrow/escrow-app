@@ -968,6 +968,7 @@ async function decideRequest(id, accept) {
     if (accept && res.order) {
       state.order = res.order;
       state.messages = [];
+  state.chatPhoto = null;
       go('order');
       await refreshMessages();
       return;
@@ -2014,16 +2015,76 @@ async function sendRating() {
   }
 }
 
+function chatTime(value) {
+  try {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  } catch (error) {
+    return '';
+  }
+}
+
+function scrollChatToEnd() {
+  const box = document.getElementById('messages');
+  if (box) box.scrollTop = box.scrollHeight;
+}
+
+/** بنصغّر الصورة قبل الإرسال عشان تتبعت بسرعة ومتعديش حد السيرفر. */
+function readChatPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('مش قادرين نقرا الصورة.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('الصورة مش مقروءة.'));
+      img.onload = () => {
+        const max = 1280;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function chatBlock() {
+  const me = state.me?.id;
+  const rows = state.messages.length
+    ? state.messages.map((m) => {
+      const mine = m.userId === me;
+      const photo = m.photo
+        ? `<button type="button" class="msg-photo" data-zoom-photo="${esc(m.photo)}"><img src="${esc(m.photo)}" alt="صورة في الشات" loading="lazy" /></button>`
+        : '';
+      const text = m.body ? `<span class="body">${esc(m.body)}</span>` : '';
+      return `<div class="msg ${mine ? 'mine' : ''}">
+        <span class="who">${esc(m.user)}<span class="msg-time">${chatTime(m.createdAt)}</span></span>
+        ${photo}${text}
+      </div>`;
+    }).join('')
+    : '<p class="chat-empty">مفيش رسايل لسه. ابدأ بالكود والاتفاق.</p>';
+  const pending = state.chatPhoto
+    ? `<div class="chat-photo-pick"><img src="${esc(state.chatPhoto)}" alt="الصورة اللي هتتبعت" /><button type="button" class="btn small ghost" data-clear-chat-photo="1">شيل الصورة</button></div>`
+    : '';
   return `<section class="chat" aria-label="شات الأوردر">
-    <h3>شات الأوردر</h3>
-    <p class="muted">البايع والمشتري والوسيط بس اللي بيشوفوا الشات ده.</p>
-    <div class="messages" id="messages">
-      ${state.messages.length
-        ? state.messages.map((m) => `<div class="msg ${m.userId === state.me?.id ? 'mine' : ''}"><span class="who">${esc(m.user)}</span><span class="body">${esc(m.body)}</span></div>`).join('')
-        : '<p class="muted">مفيش رسايل لسه. ابدأ بالكود والاتفاق.</p>'}
+    <div class="chat-head">
+      <h3>شات الأوردر</h3>
+      <span class="chat-note">البايع والمشتري والوسيط بس</span>
     </div>
-    <form id="chatForm">
+    <div class="chat-box">
+      <div class="messages" id="messages">${rows}</div>
+    </div>
+    ${pending}
+    <form id="chatForm" class="chat-form">
+      <label class="chat-photo-btn" for="chatPhotoInput" title="ابعت صورة" aria-label="ابعت صورة"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9 4l-1.5 2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.5L15 4H9zm3 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg></label>
+      <input id="chatPhotoInput" type="file" accept="image/*" hidden />
       <input id="chatInput" placeholder="اكتب رسالة" autocomplete="off" maxlength="1000" />
       <button class="btn primary" type="submit">ابعت</button>
     </form>
@@ -2867,7 +2928,21 @@ app.addEventListener('submit', async (event) => {
   render();
 });
 
-app.addEventListener('change', (event) => {
+app.addEventListener('change', async (event) => {
+  if (event.target.id === 'chatPhotoInput') {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+      state.chatPhoto = await shrink(file);
+      state.chatError = '';
+    } catch (error) {
+      state.chatError = 'مش قادرين نقرا الصورة، جرب صورة تانية.';
+      toast(state.chatError);
+    }
+    render();
+    scrollChatToEnd();
+    return;
+  }
   if (event.target.id === 'agree') {
     state.agreeTicked = event.target.checked;
     const g = document.getElementById('gbtn');
@@ -2886,6 +2961,19 @@ app.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;
 
+  if (target.dataset.clearChatPhoto) {
+    state.chatPhoto = null;
+    render();
+    return;
+  }
+  if (target.dataset.zoomPhoto) {
+    const overlay = document.createElement('div');
+    overlay.className = 'photo-zoom';
+    overlay.innerHTML = `<img src="${target.dataset.zoomPhoto}" alt="صورة في الشات" />`;
+    overlay.addEventListener('click', () => overlay.remove());
+    document.body.appendChild(overlay);
+    return;
+  }
   if (target.dataset.resendCode) {
     state.busy = true; state.error = '';
     render();
@@ -3953,15 +4041,19 @@ app.addEventListener('submit', async (event) => {
     if (state.sendingChat) return;
     const input = document.getElementById('chatInput');
     const body = input.value.trim();
-    if (!body) return;
+    const photo = state.chatPhoto || null;
+    if (!body && !photo) return;
     state.sendingChat = true;
     input.value = '';
+    state.chatPhoto = null;
     try {
-      const { message } = await api(`/api/orders/${state.order.id}/messages`, { method: 'POST', body: { body } });
+      const { message } = await api(`/api/orders/${state.order.id}/messages`, { method: 'POST', body: { body, photo } });
       mergeMessages([message]);
       render();
+      scrollChatToEnd();
     } catch (error) {
       input.value = body;
+      if (photo) state.chatPhoto = photo;
       toast(error.message);
     } finally {
       state.sendingChat = false;
