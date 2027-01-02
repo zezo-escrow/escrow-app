@@ -1,8 +1,8 @@
 {
   "packageName": "online.sromarket.app",
-  "versionName": null,
-  "versionCode": null,
-  "notes": "",
-  "builtAt": null,
+  "versionName": "1.0.9",
+  "versionCode": 9,
+  "notes": "الشاشة الرئيسية بقت زي الموقع بالظبط، أيقونة التطبيق بقت شعار Sro Market، والتطبيق بقى يحدّث نفسه من جوه.",
+  "builtAt": "2027-01-02T14:41:25Z",
   "apkFile": "sromarket-native.apk"
 }
