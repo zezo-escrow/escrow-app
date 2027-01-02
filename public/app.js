@@ -257,9 +257,15 @@ async function api(path, { method = 'GET', body, timeoutMs = 15000 } = {}) {
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let res;
   try {
+    const devTok = state.deviceToken || (function () {
+      try { return window.localStorage.getItem('sro_device') || ''; } catch (error) { return ''; }
+    })();
     res = await fetch(path, {
       method,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
+      headers: {
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(devTok ? { authorization: `Bearer ${devTok}` } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
       credentials: 'same-origin',
       signal: controller ? controller.signal : undefined,
@@ -3180,6 +3186,19 @@ async function enableNotifications() {
   render();
 }
 
+async function ensureDeviceToken() {
+  if (!state.me) return;
+  let stored = '';
+  try { stored = window.localStorage.getItem('sro_device') || ''; } catch (error) { stored = ''; }
+  if (stored) { state.deviceToken = stored; return; }
+  try {
+    const { token } = await api('/api/app/device', { method: 'POST' });
+    if (!token) return;
+    state.deviceToken = token;
+    try { window.localStorage.setItem('sro_device', token); } catch (error) {}
+  } catch (error) {}
+}
+
 async function registerDevice() {
   // جوه التطبيق بس: بنسلّم الجهاز توكن طويل عشان فحص الخلفية يشتغل من غير كوكيز.
   // وبعد التسجيل بنعيد تنبيه الفحص كل دقيقة طول ما التطبيق مفتوح، عشان الإشعار يوصل بسرعة
@@ -3301,6 +3320,7 @@ async function boot() {
     }
     if (me.user?.lang) state.lang = me.user.lang;
     if (me.user?.theme) state.theme = me.user.theme;
+    await ensureDeviceToken();
   } catch (error) {
     state.me = null;
     if (error && error.network) {
@@ -4365,6 +4385,8 @@ app.addEventListener('click', async (event) => {
   }
   if (target.dataset.logout) {
     await api('/api/logout', { method: 'POST' });
+    try { window.localStorage.removeItem('sro_device'); } catch (error) {}
+    state.deviceToken = '';
     state.me = null;
     state.orders = [];
     state.history = [];
@@ -4708,6 +4730,7 @@ app.addEventListener('submit', async (event) => {
       if (me.user?.lang) state.lang = me.user.lang;
       if (me.user?.theme) state.theme = me.user.theme;
       applyChrome();
+      await ensureDeviceToken();
       await loadAll();
       await loadAlerts();
       state.view = 'home';
@@ -4763,6 +4786,7 @@ app.addEventListener('submit', async (event) => {
       if (me.user?.lang) state.lang = me.user.lang;
       if (me.user?.theme) state.theme = me.user.theme;
       applyChrome();
+      await ensureDeviceToken();
       await loadAll();
       await loadAlerts();
       state.busy = false;
