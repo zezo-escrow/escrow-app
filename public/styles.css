@@ -1084,3 +1084,10 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .chat-photo-pick img { width: 54px; height: 54px; border-radius: 10px; object-fit: cover; }
 .photo-zoom { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; padding: 18px; cursor: zoom-out; }
 .photo-zoom img { max-width: 100%; max-height: 100%; border-radius: 12px; }
+
+/* شريط تأكيد الإيميل */
+.verify-bar { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap;
+  border: 1px solid rgba(244,81,74,.45); background: rgba(244,81,74,.10); border-radius: 14px; padding: 10px 12px; margin: 0 0 12px; }
+.verify-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.verify-text b { font-size: 13.5px; }
+.verify-text span { font-size: 12px; color: var(--ink-2); }
