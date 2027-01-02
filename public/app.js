@@ -1638,9 +1638,21 @@ function offerView() {
     ${state.error ? `<p class="error">${esc(state.error)}</p>` : ''}`;
 }
 
+const ORDER_CLOSED = ['done', 'canceled'];
+
+/** المفتوح الأول دايمًا، وبعده المقفول — بنفس الترتيب في أي قائمة أوردرات. */
+function openFirst(items) {
+  return (items || []).slice().sort((a, b) => {
+    const aClosed = ORDER_CLOSED.includes(a.status) ? 1 : 0;
+    const bClosed = ORDER_CLOSED.includes(b.status) ? 1 : 0;
+    if (aClosed !== bClosed) return aClosed - bClosed;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+}
+
 function ordersList(items) {
   if (!items.length) return '<p class="muted">مفيش أوردرات لسه.</p>';
-  return items.map((order) => `
+  return openFirst(items).map((order) => `
     <button class="card" data-order="${order.id}">
       <span class="row">
         <span class="title">${esc(order.code)} · ${qtyText(order.item, order.amount)}</span>
