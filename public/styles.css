@@ -1112,3 +1112,8 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .notif-row span { font-size: 14px; line-height: 1.5; }
 .notif-sw { min-width: 76px; padding: 6px 10px; font-size: 13px; }
 .notif-locked { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+
+/* عنوان قسم بيفتح الصفحة الكاملة */
+.sec-head-link { width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: inherit; }
+.sec-head-side { display: inline-flex; align-items: baseline; gap: 8px; }
+.sec-head-more { font-size: 12px; color: var(--teal); font-weight: 600; }
