@@ -1203,7 +1203,7 @@ async function handleApi(req, res, pathname) {
 
 // ===== أرقام الموبايل المصرية: لازم 11 رقم تبدأ بـ01 =====
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-function normalizePhone(raw) {
+function normalizeMobile(raw) {
   let d = String(raw == null ? '' : raw)
     .replace(/[٠-٩]/g, (c) => String(AR_DIGITS.indexOf(c)))
     .replace(/[۰-۹]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)))
@@ -1246,11 +1246,11 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
         limit: true,
       });
     }
-    const vodafone = normalizePhone(body.vodafone).slice(0, 20);
+    const vodafone = normalizeMobile(body.vodafone).slice(0, 20);
     const binance = String(body.binance || '').trim().slice(0, 60);
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
     if (payments.includes('vodafone') && !isEgMobile(vodafone)) return json(res, 400, { error: PHONE_ERR, phoneInvalid: true });
-    if (contactLooksNumeric(contact) && !isEgMobile(normalizePhone(contact))) return json(res, 400, { error: 'رقم التواصل ناقص. ' + PHONE_ERR, phoneInvalid: true });
+    if (contactLooksNumeric(contact) && !isEgMobile(normalizeMobile(contact))) return json(res, 400, { error: 'رقم التواصل ناقص. ' + PHONE_ERR, phoneInvalid: true });
     if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
@@ -1332,12 +1332,12 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (wantsUsd && (!Number.isFinite(unitPriceUsd) || unitPriceUsd <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالدولار.` });
     const price = wantsEgp ? Math.round((amount / 1000) * unitPrice) : 0;
     const priceUsd = wantsUsd ? Math.round((amount / 1000) * unitPriceUsd * 100) / 100 : null;
-    const vodafone = normalizePhone(body.vodafone == null ? (row.vodafone || '') : body.vodafone).slice(0, 20);
+    const vodafone = normalizeMobile(body.vodafone == null ? (row.vodafone || '') : body.vodafone).slice(0, 20);
     const binance = String(body.binance == null ? (row.binance || '') : body.binance).trim().slice(0, 60);
     if (payments.includes('vodafone') && !vodafone) return json(res, 400, { error: 'اكتب رقم فودافون كاش اللي هيستلم عليه.' });
     if (payments.includes('vodafone') && !isEgMobile(vodafone)) return json(res, 400, { error: PHONE_ERR, phoneInvalid: true });
     const contactNow = String(body.contact == null ? (row.contact || '') : body.contact).trim();
-    if (contactLooksNumeric(contactNow) && !isEgMobile(normalizePhone(contactNow))) return json(res, 400, { error: 'رقم التواصل ناقص. ' + PHONE_ERR, phoneInvalid: true });
+    if (contactLooksNumeric(contactNow) && !isEgMobile(normalizeMobile(contactNow))) return json(res, 400, { error: 'رقم التواصل ناقص. ' + PHONE_ERR, phoneInvalid: true });
     if (payments.includes('binance') && !binance) return json(res, 400, { error: 'اكتب معرف بينانس اللي هيستلم عليه.' });
     let photoName = row.photo;
     if (body.removePhoto) photoName = null;
