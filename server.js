@@ -1113,6 +1113,16 @@ async function handleApi(req, res, pathname) {
   const user = await currentUser(req);
   const method = req.method;
 
+  // حساب عنده إيميل ومأكدوش: مفيش أي وصول غير لشاشة التأكيد وإعادة الإرسال.
+  const VERIFY_ALLOWED = ['/api/me', '/api/email/resend-verify', '/api/email/resend-verify-public', '/api/signup/verify', '/api/logout', '/api/config', '/api/app/version', '/api/push/key', '/api/notices/read'];
+  if (user && user.email && !user.emailVerified && !VERIFY_ALLOWED.includes(pathname)) {
+    return json(res, 403, {
+      error: 'لازم تأكد إيميلك الأول. افتح الرسالة اللي بعتناها على ' + user.email + ' واضغط اللينك، وبعدها كل حاجة هتشتغل.',
+      needsVerify: true,
+      email: user.email,
+    });
+  }
+
   // المحفظة اتشالت من التطبيق: مفيش فلوس بتتحفظ جوه التطبيق خلاص.
   if (pathname === '/api/wallet' || pathname.startsWith('/api/wallet/') || pathname.startsWith('/api/admin/wallet')) {
     return json(res, 410, { error: 'المحفظة اتشالت من التطبيق. الدفع بقى بره التطبيق بس.', walletRemoved: true });
@@ -1373,10 +1383,7 @@ async function handleApi(req, res, pathname) {
       await prep('UPDATE users SET pass_hash = ?, agreed_at = ? WHERE id = ?').run(hashPassword(password), now(), user.id);
     }
 
-    const token = crypto.randomBytes(32).toString('hex');
-    await prep('INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)').run(token, user.id, now());
-    setSessionCookie(res, token);
-
+    // التسجيل مبيعملش جلسة: الحساب مش بيدخل غير بعد تأكيد الإيميل.
     const mail = await sendVerifyEmail(req, user);
     const mailBody = String(mail.sent.body || '');
     const limited = /own email address|verify a domain/i.test(mailBody);
