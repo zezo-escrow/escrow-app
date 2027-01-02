@@ -166,7 +166,7 @@ function translateText(raw) {
   if (table[trimmed]) return text.replace(trimmed, table[trimmed]);
   let out = text;
   const keys = Object.keys(table)
-    .filter((k) => k.length > 3 && out.includes(k))
+    .filter((k) => k.length >= 3 && out.includes(k))
     .sort((a, b) => b.length - a.length);
   if (!keys.length) return raw;
   for (const key of keys) {
