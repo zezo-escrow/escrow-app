@@ -691,23 +691,9 @@ function homeInfo() {
   </section>`;
 }
 
-function noticesBlock() {
-  const list = (state.notices || []).filter((n) => !n.readAt);
-  if (!list.length) return '';
-  return list.map((n) => `<div class="notice-card" data-notice-id="${n.id}">
-      <span class="notice-icon" aria-hidden="true">!</span>
-      <div class="notice-body">
-        <b>${esc(NOTICE_TITLE[n.kind] || 'رسالة من المسؤول')}</b>
-        <p>${esc(n.body)}</p>
-      </div>
-      <button class="btn small ghost" data-notice-read="${n.id}">تمام</button>
-    </div>`).join('');
-}
-
 function homeView() {
   const open = state.orders.filter((o) => o.status !== 'done' && o.status !== 'canceled');
   return `${header()}
-    ${noticesBlock()}
     ${state.me?.role === 'middle' && state.alerts.pending ? `<button class="alert-card" data-go="myorders">
       <span class="alert-dot" aria-hidden="true"></span>
       <span class="alert-text">عندك ${state.alerts.pending} أوردر مستني وساطتك</span>
