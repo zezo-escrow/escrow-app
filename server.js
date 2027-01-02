@@ -525,8 +525,8 @@ function serveStatic(req, res, pathname) {
 
 // الأصناف: السلك بيتقاس بالـ1k والجولد بالـ1b.
 // الكمية بتتخزن بوحدة صغيرة لكل صنف: سلك = عدد السلك، جولد = عدد المليون (100m = 100، 1b = 1000).
-const ITEM_STEP = { silk: 1, gold: 100 };
-const ITEM_MIN = { silk: 1, gold: 100 };
+const ITEM_STEP = { silk: 100, gold: 100 };
+const ITEM_MIN = { silk: 100, gold: 100 };
 const itemOf = (value) => (value === 'gold' ? 'gold' : 'silk');
 const itemLabel = (item) => (item === 'gold' ? 'جولد' : 'سلك');
 const unitLabel = (item) => (item === 'gold' ? 'الـ1b' : 'الـ1k');
@@ -1278,7 +1278,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
     if (openServers.length && !openServers.includes(server)) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون رقم صحيح بالسلك (1 سلك أو أكتر).' });
+    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون مضاعفات 100 سلك (100، 200، 500…).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
     if (wantsEgp && (!Number.isFinite(unitPriceRaw) || unitPriceRaw <= 0)) return json(res, 400, { error: `اكتب سعر ${unitLabel(item)} بالجنيه.` });
@@ -1346,7 +1346,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     if (!server || !contact) return json(res, 400, { error: 'اكتب السيرفر ووسيلة التواصل.' });
     const openServers = await visibleServers();
     if (openServers.length && !openServers.includes(server) && server !== row.server) return json(res, 400, { error: 'السيرفر ده مش في اللستة.' });
-    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون رقم صحيح بالسلك (1 سلك أو أكتر).' });
+    if (!Number.isFinite(amount) || amount < ITEM_MIN[item] || amount % ITEM_STEP[item] !== 0) return json(res, 400, { error: item === 'gold' ? 'كمية الجولد لازم تكون مضاعفات 100m (100m أو أكتر).' : 'الكمية لازم تكون مضاعفات 100 سلك (100، 200، 500…).' });
     const wantsEgp = payments.includes('vodafone');
     const wantsUsd = payments.includes('binance');
     const unitPrice = wantsEgp ? Math.round(unitPriceIn == null ? rowUnit : unitPriceIn) : 0;
@@ -1494,7 +1494,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
     const wanted = body.amount == null || body.amount === '' ? available : Math.round(Number(body.amount));
     const oItem = itemOf(offer.item);
     if (!Number.isFinite(wanted) || wanted < ITEM_MIN[oItem] || wanted % ITEM_STEP[oItem] !== 0) {
-      return json(res, 400, { error: oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m.' : 'الكمية لازم تكون رقم صحيح بالسلك.' });
+      return json(res, 400, { error: oItem === 'gold' ? 'الكمية لازم تكون مضاعفات 100m.' : 'الكمية لازم تكون مضاعفات 100 سلك.' });
     }
     if (wanted > available) return json(res, 400, { error: `المتاح ${qtyText(oItem, available)} بس.` });
     const offerPayments = String(offer.payments || '').split(',').filter(Boolean);
