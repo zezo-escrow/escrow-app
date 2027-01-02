@@ -1312,7 +1312,18 @@ function notifySettingsSection() {
     `;
 }
 
+// /api/me بيرجّع الصف الخام (totp_on) وعلامة جاهزة (totpOn). لو الحالة اتسندت من الصف الخام
+// الشاشة كانت بتقرا totpOn وهو مش موجود فتظهر «مقفول» دايماً بعد أي تحميل جديد.
+function meFrom(me) {
+  if (!me || !me.user) return null;
+  const on = typeof me.totpOn === 'boolean' ? me.totpOn : Number(me.user.totp_on) === 1;
+  return { ...me.user, totpOn: on };
+}
+
 function settingsView() {
+  if (state.me && typeof state.me.totpOn !== 'boolean') {
+    state.me = { ...state.me, totpOn: Number(state.me.totp_on) === 1 };
+  }
   const middle = state.me?.role === 'middle';
   return `${header()}
     <h2>إعدادات التطبيق</h2>
@@ -1339,6 +1350,7 @@ function settingsView() {
            <div class="actions"><button class="btn primary" data-twofa-enable="1">فعّل التحقق</button><button class="btn ghost" data-twofa-cancel="1">إلغاء</button></div>`
         : `<p class="info-note">${state.me?.totpOn ? 'التحقق بخطوتين شغال على حسابك: بعد الباسورد هيطلب منك كود من تطبيق المصادقة.' : 'التحقق بخطوتين بيحمي حسابك لو حد عرف الباسورد. محتاج تطبيق مصادقة على موبايلك.'}</p>
            <div class="fact-line"><span>الحالة</span><b>${state.me?.totpOn ? 'مفعّل' : 'مقفول'}</b></div>
+           ${state.me?.role === 'admin' && state.totpDebug ? `<p class="info-note" style="font-size:12px;opacity:.8" dir="ltr">db: on=${state.totpDebug.on ? 1 : 0} · secret=${state.totpDebug.secret ? 'set' : 'empty'} · pending=${state.totpDebug.pending ? 'set' : 'empty'} · devices=${state.totpDebug.devices}${(state.totpDebug.events || []).length ? '<br>' + state.totpDebug.events.map(esc).join('<br>') : ''}</p>` : ''}
            ${state.me?.totpOn ? '<p class="info-note">بعد ما تدخل الكود مرة على الجهاز ده، مش هيطلبه منك تاني. بيطلبه بس لو دخلت من جهاز تاني، أو عملت استرجاع للحساب، أو قفلت التحقق وشغّلته تاني.</p>' : ''}
            ${state.twofa?.offForm
              ? `<div class="field"><label for="twofaPass">الباسورد عشان تأكد الإقفال</label><input id="twofaPass" type="password" autocomplete="current-password" /></div>
@@ -2677,7 +2689,7 @@ async function refreshProfile() {
   if (!state.me) return;
   try {
     const me = await api('/api/me');
-    if (me && me.user) state.me = me.user;
+    if (me && me.user) { state.me = meFrom(me); state.totpDebug = me.totpDebug || null; }
     if (me && me.feePct) state.feePct = me.feePct;
   } catch (error) {}
 }
@@ -3311,7 +3323,7 @@ async function boot() {
   }
   try {
     const me = await api('/api/me');
-    state.me = me.user;
+    state.me = meFrom(me);
     state.feePct = me.feePct;
     state.notices = me.notices || [];
     try {
@@ -4638,7 +4650,7 @@ app.addEventListener('submit', async (event) => {
     try {
       await api('/api/signup/verify', { method: 'POST', body: { email: state.signupEmail, code } });
       const me = await api('/api/me');
-      state.me = me.user;
+      state.me = meFrom(me);
       state.feePct = me.feePct;
       if (me.user?.lang) state.lang = me.user.lang;
       if (me.user?.theme) state.theme = me.user.theme;
@@ -4726,7 +4738,7 @@ app.addEventListener('submit', async (event) => {
       const res = await api('/api/login/2fa', { method: 'POST', body: { challenge: state.login2fa.challenge, code } });
       state.login2fa = null;
       const me = await api('/api/me');
-      state.me = me.user;
+      state.me = meFrom(me);
       state.feePct = me.feePct;
       if (me.user?.lang) state.lang = me.user.lang;
       if (me.user?.theme) state.theme = me.user.theme;
@@ -4782,7 +4794,7 @@ app.addEventListener('submit', async (event) => {
       }
       const user = loginRes.user;
       const me = await api('/api/me');
-      state.me = me.user;
+      state.me = meFrom(me);
       state.feePct = me.feePct;
       if (me.user?.lang) state.lang = me.user.lang;
       if (me.user?.theme) state.theme = me.user.theme;
