@@ -1102,3 +1102,13 @@ input.bad, select.bad { border-color: #ff6b63 !important; box-shadow: 0 0 0 1px 
 .push-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
 .push-text b { font-size: 13.5px; }
 .push-text span { font-size: 12px; color: var(--ink-2); }
+
+/* أنواع الإشعارات في صفحة الإعدادات */
+.notif-list { margin: 10px 0 4px; display: grid; gap: 8px; }
+.notif-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--card);
+}
+.notif-row span { font-size: 14px; line-height: 1.5; }
+.notif-sw { min-width: 76px; padding: 6px 10px; font-size: 13px; }
+.notif-locked { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
