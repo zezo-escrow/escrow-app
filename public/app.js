@@ -2267,7 +2267,7 @@ function noticeTarget(n) {
 }
 
 function noticesView() {
-  const list = state.notices || [];
+  const list = state.allNotices || state.notices || [];
   return `${header()}
     <h2>الإشعارات</h2>
     <p class="muted">كل اللي حصل على حسابك: طلبات، تغيير حالة أوردرات، تحذيرات، ونزاعات.</p>
@@ -2279,6 +2279,9 @@ function noticesView() {
         </span>
         <span class="row-chevron">‹</span>
       </button>`).join('')}</div>` : '<p class="muted">مفيش إشعارات لسه. لما يحصل جديد على أوردراتك هيظهر هنا.</p>'}
+    ${!state.allNotices && (state.notices || []).length >= 10
+      ? '<div class="actions"><button class="btn ghost" data-notices-all="1">شوف كل الإشعارات القديمة</button></div>'
+      : ''}
   `;
 }
 
@@ -3688,6 +3691,16 @@ app.addEventListener('click', async (event) => {
     } catch (error) {
       toast('مش قادرين نفتح إعدادات الإشعارات.');
     }
+    return;
+  }
+  if (target.dataset.noticesAll) {
+    try {
+      const res = await api('/api/notices');
+      state.allNotices = res.notices || [];
+    } catch (error) {
+      toast(error.message || 'مش قادرين نجيب الإشعارات.');
+    }
+    render();
     return;
   }
   if (target.dataset.finishedMore) {
