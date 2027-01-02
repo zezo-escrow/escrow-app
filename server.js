@@ -636,11 +636,14 @@ async function sendPush(userId, title, body, url) {
 let fcmCredsCache = null;
 let fcmTokenCache = { token: '', expires: 0 };
 
-function fcmCreds() {
-  if (fcmCredsCache !== null) return fcmCredsCache;
+async function fcmCreds() {
+  if (fcmCredsCache !== null && fcmCredsCache !== false) return fcmCredsCache;
   fcmCredsCache = false;
   try {
     let raw = String(process.env.FIREBASE_SA_JSON || '').trim();
+    if (!raw) {
+      try { raw = String((await getSetting('fcm_sa_json', '')) || '').trim(); } catch (error) { raw = ''; }
+    }
     if (!raw) {
       const file = process.env.FIREBASE_SA_FILE || '/etc/secrets/firebase-sa.json';
       if (fs.existsSync(file)) raw = fs.readFileSync(file, 'utf8');
@@ -660,7 +663,7 @@ function b64url(input) {
 }
 
 async function fcmAccessToken() {
-  const creds = fcmCreds();
+  const creds = await fcmCreds();
   if (!creds) return '';
   if (fcmTokenCache.token && Date.now() < fcmTokenCache.expires - 60000) return fcmTokenCache.token;
   const iat = Math.floor(Date.now() / 1000);
@@ -690,7 +693,7 @@ async function fcmAccessToken() {
 
 /** بيبعت الإشعار لكل أجهزة الأندرويد المسجلة للحساب، وبيشيل التوكن الميت. */
 async function sendFcm(userId, title, body, url) {
-  const creds = fcmCreds();
+  const creds = await fcmCreds();
   if (!creds || !userId) return { sent: 0, skipped: true };
   try {
     const rows = await prep('SELECT id, token FROM fcm_tokens WHERE user_id = ?').all(userId);
