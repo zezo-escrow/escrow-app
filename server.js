@@ -2688,7 +2688,7 @@ function pageShell({ title, description, image, url, body }) {
 </head><body><div class="wrap">
 <a class="brand" href="/"><img src="/logo.svg" alt="" /><b>SRO MARKET</b></a>
 ${body}
-<p class="foot">وساطة سلك مضمونة · السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا</p>
+<p class="foot">اول تطبيق وساطة لسيرفرات سيلك رود · السلك والفلوس عند الوسيط لحد ما الطرفين يخلصوا</p>
 </div></body></html>`;
 }
 
