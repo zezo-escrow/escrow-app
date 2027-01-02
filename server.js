@@ -488,7 +488,7 @@ async function currentUser(req) {
 }
 
 function setSessionCookie(res, token) {
-  res.setHeader('set-cookie', `sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
+  res.setHeader('set-cookie', `sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}${process.env.COOKIE_SECURE === '0' ? '' : '; Secure'}`);
 }
 
 function clearSessionCookie(res) {
@@ -818,7 +818,7 @@ async function googleClientSecret() {
 }
 
 function googleRedirectUri(req) {
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'escrow-app-gtdb.onrender.com';
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'sromarket.online';
   return `https://${String(host).split(',')[0].trim()}/auth/google/callback`;
 }
 
@@ -886,8 +886,8 @@ async function handleApi(req, res, pathname) {
     if (!cid) return json(res, 400, { error: 'تسجيل الدخول بجوجل مش متفعّل.' });
     const state = crypto.randomBytes(16).toString('hex');
     const fromApp = new URL(req.url, 'https://x').searchParams.get('app') === '1';
-    const cookies = [`gstate=${state}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`];
-    if (fromApp) cookies.push(`gapp=1; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
+    const cookies = [`gstate=${state}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '0' ? '' : '; Secure'}`];
+    if (fromApp) cookies.push(`gapp=1; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${process.env.COOKIE_SECURE === '0' ? '' : '; Secure'}`);
     res.setHeader('set-cookie', cookies);
     const params = new URLSearchParams({
       client_id: cid,
@@ -2742,7 +2742,7 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
 const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function siteBase(req) {
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'sromarket.online').split(',')[0].trim();
   return `https://${host}`;
 }
 
@@ -2948,7 +2948,7 @@ async function servePublicPage(req, res, pathname) {
   }
 
   if (pathname === '/privacy' || pathname === '/privacy/') {
-    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'escrow-app-gtdb.onrender.com').split(',')[0].trim()}`;
+    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'sromarket.online').split(',')[0].trim()}`;
     const body = `<div class="card">${PRIVACY_BODY}</div><a class="ghost" href="/">رجوع للتطبيق</a>`;
     return send(200, pageShell({ title: 'سياسة الخصوصية · Sro Market', description: 'إيه البيانات اللي بنحفظها في Sro Market، ومين بيشوفها، وإزاي تحذف حسابك.', image: `${base}/og.png`, url: `${base}/privacy`, body })) || true;
   }
