@@ -552,6 +552,25 @@ function serveUpload(res, pathname) {
   return true;
 }
 
+// حجم و sha256 لملف الـAPK الأصلي، بيتحسبوا من الملف نفسه مش مكتوبين بإيد،
+// والنتيجة بتتكاش على (المسار + الحجم + وقت التعديل) فأول طلب بعد أي بناء جديد بيحسبها.
+let nativeApkCache = { key: '', size: 0, sha256: '', builtAt: null };
+function nativeApkFacts(file) {
+  let st = null;
+  try {
+    st = fs.statSync(file);
+  } catch (error) {
+    return null;
+  }
+  if (!st.isFile() || st.size === 0) return null;
+  const key = `${file}:${st.size}:${st.mtimeMs}`;
+  if (nativeApkCache.key !== key) {
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    nativeApkCache = { key, size: st.size, sha256, builtAt: new Date(st.mtimeMs).toISOString() };
+  }
+  return nativeApkCache;
+}
+
 function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const file = path.join(publicDir, rel);
@@ -562,7 +581,8 @@ function serveStatic(req, res, pathname) {
   }
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return false;
   const ext2 = path.extname(file);
-  const cache = ['.html', '.js', '.css'].includes(ext2) ? 'no-store' : 'public, max-age=3600';
+  // مسار الـAPK الأصلي ثابت وبيتشاور على آخر بناء، فما ينفعش يتكاش.
+  const cache = rel.startsWith('native/') ? 'no-cache' : (['.html', '.js', '.css'].includes(ext2) ? 'no-store' : 'public, max-age=3600');
   res.writeHead(200, { 'content-type': types[ext2] || 'application/octet-stream', 'cache-control': cache });
   fs.createReadStream(file).pipe(res);
   return true;
@@ -1117,7 +1137,7 @@ async function handleApi(req, res, pathname) {
   const method = req.method;
 
   // حساب عنده إيميل ومأكدوش: مفيش أي وصول غير لشاشة التأكيد وإعادة الإرسال.
-  const VERIFY_ALLOWED = ['/api/me', '/api/email/resend-verify', '/api/email/resend-verify-public', '/api/signup/verify', '/api/logout', '/api/config', '/api/app/version', '/api/push/key', '/api/notices/read'];
+  const VERIFY_ALLOWED = ['/api/me', '/api/email/resend-verify', '/api/email/resend-verify-public', '/api/signup/verify', '/api/logout', '/api/config', '/api/app/version', '/api/native/version', '/api/push/key', '/api/notices/read'];
   if (user && user.email && !user.emailVerified && !user.emailSoft && !VERIFY_ALLOWED.includes(pathname)) {
     return json(res, 403, {
       error: 'لازم تأكد إيميلك الأول. افتح الرسالة اللي بعتناها على ' + user.email + ' واضغط اللينك، وبعدها كل حاجة هتشتغل.',
@@ -2558,6 +2578,34 @@ const PHONE_ERR = 'رقم الموبايل لازم يكون 11 رقم ويبد�
       info = { versionCode: code, versionName: name, notes, size: Number(await getSetting('app_version_size', '0')) || null };
     }
     const out = Object.assign({}, info, { apkUrl: `${base}/sromarket.apk` });
+    res.setHeader('cache-control', 'no-store');
+    return json(res, 200, out);
+  }
+
+  // نسخة التطبيق الأصلي (native) — endpoint لوحده، منفصل تمامًا عن نسخة الويب فوق.
+  // public/native-version.json بيقول اسم النسخة وكودها وملاحظاتها، والحجم والـsha256
+  // بيتحسبوا من الـAPK اللي على الديسك وقت الطلب، فاللي بيتقال هو اللي هيتنزّل بالظبط.
+  if ((pathname === '/api/native/version' || pathname === '/native-version.json') && method === 'GET') {
+    const base = `${req.headers['x-forwarded-proto'] || 'https'}://${String(req.headers.host || 'sromarket.online').split(',')[0].trim()}`;
+    let manifest = null;
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'public', 'native-version.json'), 'utf8'));
+    } catch (error) {
+      manifest = null;
+    }
+    const apkName = path.basename((manifest && manifest.apkFile) || 'sromarket-native.apk');
+    const facts = nativeApkFacts(path.join(__dirname, 'public', 'native', apkName));
+    const out = {
+      available: !!facts,
+      packageName: (manifest && manifest.packageName) || 'online.sromarket.app',
+      versionName: (manifest && manifest.versionName) || null,
+      versionCode: (manifest && manifest.versionCode) || null,
+      apkUrl: `${base}/native/${apkName}`,
+      size: facts ? facts.size : null,
+      sha256: facts ? facts.sha256 : null,
+      notes: (manifest && manifest.notes) || '',
+      builtAt: (manifest && manifest.builtAt) || (facts ? facts.builtAt : null),
+    };
     res.setHeader('cache-control', 'no-store');
     return json(res, 200, out);
   }
